@@ -8,7 +8,9 @@ import os
 import re
 import time
 from collections import Counter
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from typing import Any, ClassVar
@@ -31,16 +33,41 @@ MAX_COVERAGE_LINES = 5000
 _EMBEDDING_DISABLED = frozenset({"none", "off", "disabled", "false", "0"})
 _LOCAL_EMBEDDING_RUNTIMES = frozenset({"local", "local_unixcoder", "unixcoder"})
 
+#: Embedding runtime forced for the current context only (a benchmark on a CPU host).
+_EMBEDDING_RUNTIME_OVERRIDE: ContextVar[str | None] = ContextVar(
+    "embedding_runtime_override", default=None
+)
+
+
+@contextmanager
+def embedding_runtime_override(runtime: str) -> Iterator[None]:
+    """Use ``runtime`` for embeddings in this context only, then restore.
+
+    Benchmarks switched embeddings off by setting ``EMBEDDING_RUNTIME`` in the
+    process environment, so a live analysis running at the same time also lost
+    its embedding feature (scored as 0.0). A context variable reaches only the
+    caller and the pool workers it starts with ``contextvars.copy_context().run``.
+
+    Args:
+        runtime: The runtime name to force, e.g. ``"none"``.
+    """
+    token = _EMBEDDING_RUNTIME_OVERRIDE.set(runtime)
+    try:
+        yield
+    finally:
+        _EMBEDDING_RUNTIME_OVERRIDE.reset(token)
+
 
 def _embedding_runtime_name() -> str:
     """Resolve the embedding runtime the way scoring and prewarming both need.
 
-    The environment is read first: the benchmark runner switches embeddings off
-    by setting ``EMBEDDING_RUNTIME`` in the process environment, while
-    ``settings`` was read once at start-up and never saw the change.
+    A context override (``embedding_runtime_override``) wins, then the process
+    environment (operators and tests set ``EMBEDDING_RUNTIME`` there), then
+    ``settings``.
     """
     value = (
-        os.environ.get("EMBEDDING_RUNTIME")
+        _EMBEDDING_RUNTIME_OVERRIDE.get()
+        or os.environ.get("EMBEDDING_RUNTIME")
         or settings.EMBEDDING_RUNTIME
         or "local_unixcoder"
     )

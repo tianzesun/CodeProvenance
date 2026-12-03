@@ -12,7 +12,6 @@ import csv
 import html
 import json
 import logging
-import os
 import re
 import shutil
 import threading
@@ -53,7 +52,6 @@ _FPR_THRESHOLDS = (
 )  # fmt: skip
 
 _LOCAL_EMBEDDING_RUNTIMES = ("local_unixcoder", "local", "unixcoder")
-_ENV_LOCK = threading.Lock()
 _FINISHED_JOB_STATES = {"done", "error"}
 
 
@@ -935,14 +933,16 @@ async def get_benchmark_datasets() -> dict[str, Any]:
 
 @contextmanager
 def _embedding_runtime_guard(configured_runtime: str):
-    """Disable the local embedding model when there is no GPU, then restore it.
+    """Disable the local embedding model when there is no GPU, for this run only.
 
-    ``EMBEDDING_RUNTIME`` is process-wide. The old code restored it only when
-    the comparison succeeded, so one failing benchmark left embeddings switched
-    off for the whole server. It is now always restored, and a lock stops
-    concurrent benchmarks from clobbering each other's value.
+    It used to set ``EMBEDDING_RUNTIME`` in the process environment, restored
+    only on success, so a failed benchmark left embeddings off server-wide, and
+    while one ran, a live analysis in the same process also lost its embedding
+    feature. The switch is now a context variable: it reaches this thread and
+    the comparison workers it starts, nothing else, and ends with the block.
 
-    Must be used from a worker thread, not held across an ``await``.
+    Must be used from the thread that runs the comparison, not held across an
+    ``await``.
     """
     disable = False
     if configured_runtime in _LOCAL_EMBEDDING_RUNTIMES:
@@ -955,16 +955,12 @@ def _embedding_runtime_guard(configured_runtime: str):
     if not disable:
         yield
         return
-    with _ENV_LOCK:
-        original = os.environ.get("EMBEDDING_RUNTIME")
-        os.environ["EMBEDDING_RUNTIME"] = "none"
-        try:
-            yield
-        finally:
-            if original is None:
-                os.environ.pop("EMBEDDING_RUNTIME", None)
-            else:
-                os.environ["EMBEDDING_RUNTIME"] = original
+    from src.backend.engines.features.feature_extractor import (
+        embedding_runtime_override,
+    )
+
+    with embedding_runtime_override("none"):
+        yield
 
 
 async def _run_benchmark_job(
