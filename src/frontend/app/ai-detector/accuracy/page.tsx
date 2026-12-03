@@ -312,7 +312,7 @@ function HumanFpBaseline({ baseline }) {
               </strong>{' '}
               and{' '}
               <strong className="text-amber-700 dark:text-amber-300">
-                {pctSmart(student['fp_at_0.40'])} in the medium band (≥ 0.40)
+                {pctSmart(student['fp_at_0.40'])} at or above the medium band (≥ 0.40)
               </strong>
               {worstOther !== null && (
                 <> — compared with at most {pctSmart(worstOther)} in the high band for the other human corpora</>

@@ -111,6 +111,17 @@ def _risk_level(score: float) -> str:
     return "LOW"
 
 
+def _ranking_key(result: ComparisonResult) -> tuple[float, str, str]:
+    """Highest score first; ties broken by file names.
+
+    Parallel results arrive in completion order, and ties are common (every
+    held pair scores exactly 0.5), so sorting by score alone returned tied pairs
+    in a different order on each run and the results page's top-N cut could
+    show a different set of pairs for the same upload.
+    """
+    return (-result.score, result.file_a, result.file_b)
+
+
 def _logic_flow_tokens(code: str) -> list[str]:
     """Extract identifier-insensitive control and operator tokens from source code."""
     code = _strip_comments(code)
@@ -506,7 +517,7 @@ class BatchDetectionService:
                         exc_info=True,
                     )
 
-        results.sort(key=lambda x: x.score, reverse=True)
+        results.sort(key=_ranking_key)
         return results
 
     def _compare_pairs_parallel(
@@ -590,7 +601,7 @@ class BatchDetectionService:
                     )
 
         # Sort by score descending
-        results.sort(key=lambda x: x.score, reverse=True)
+        results.sort(key=_ranking_key)
         logger.info(f"Parallel comparison complete: {len(results)} results")
         return results
 
@@ -792,7 +803,7 @@ class BatchDetectionService:
                 )
             )
 
-        results.sort(key=lambda x: x.score, reverse=True)
+        results.sort(key=_ranking_key)
         return results
 
     def generate_report(self, results: list[ComparisonResult]) -> dict[str, Any]:

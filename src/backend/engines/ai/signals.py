@@ -268,8 +268,10 @@ _LLM_COMMENT_PATTERNS = [
         re.IGNORECASE,
     ),
     re.compile(r"#\s*(Note:|Note that|NOTE:|TODO:|FIXME:|Step \d+:)", re.IGNORECASE),
+    # ``#(?!define\b)``: a C/C++ ``#define`` is a directive, not an LLM comment.
+    # It matched "Define" here and lifted a macro-using human C file to 0.388.
     re.compile(
-        r"#\s*(Initialize|Create|Define|Compute|Calculate|Return|Check|Handle)\b",
+        r"#(?!define\b)\s*(Initialize|Create|Define|Compute|Calculate|Return|Check|Handle)\b",
         re.IGNORECASE,
     ),
     re.compile(r"#\s*[A-Z][a-z]+(?: [a-z]+){2,}\s*$", re.MULTILINE),

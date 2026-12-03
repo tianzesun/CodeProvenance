@@ -119,3 +119,61 @@ def test_pair_reviews_accept_legacy_keys_and_strip_notes() -> None:
     )
 
     assert cleaned == {"a::b": {"status": "confirmed", "notes": "same bug"}}
+
+
+def test_loose_top_level_file_keeps_students_separate(tmp_path) -> None:
+    """A solution file beside ``A1/<student>/`` must not merge the class into one."""
+    (tmp_path / "solution.py").write_text(CODE)
+    for student in ("alice", "bob", "carol"):
+        folder = tmp_path / "A1" / student
+        folder.mkdir(parents=True)
+        (folder / "main.py").write_text(f"def solve():\n    return '{student}'\n")
+
+    submissions = server._read_files_from_dir(tmp_path)
+
+    assert sorted(submissions) == ["alice.py", "bob.py", "carol.py", "solution.py"]
+
+
+def test_student_working_in_a_starter_folder_is_kept(tmp_path) -> None:
+    """Only the job's top-level ``starter/`` is reserved for the handout."""
+    (tmp_path / "starter").mkdir()
+    (tmp_path / "starter" / "template.py").write_text(CODE)
+    for student in ("alice", "bob"):
+        folder = tmp_path / student / "starter"
+        folder.mkdir(parents=True)
+        (folder / "main.py").write_text(f"def solve():\n    return '{student}'\n")
+
+    submissions = server._read_files_from_dir(tmp_path)
+
+    assert sorted(submissions) == ["alice.py", "bob.py"]
+
+
+def test_utf16_and_cp1252_files_keep_their_code(tmp_path) -> None:
+    """UTF-16 (Visual Studio, PowerShell) and Windows-1252 files decode as text."""
+    source = "def solve(values):\n    # café résumé\n    return sorted(values)\n"
+    (tmp_path / "alice.py").write_bytes(source.encode("utf-16"))
+    (tmp_path / "bob.py").write_bytes(source.encode("cp1252"))
+    (tmp_path / "carol.py").write_text(source, encoding="utf-8")
+    (tmp_path / "dan.py").write_text(source, encoding="utf-8-sig")
+
+    submissions = server._read_files_from_dir(tmp_path)
+
+    assert submissions == {
+        "alice.py": source,
+        "bob.py": source,
+        "carol.py": source,
+        "dan.py": source,
+    }
+
+
+def test_byte_order_mark_never_lands_inside_a_joined_submission(tmp_path) -> None:
+    """A BOM on a student's second file must not survive the folder join."""
+    (tmp_path / "alice").mkdir()
+    (tmp_path / "alice" / "a.py").write_text(CODE, encoding="utf-8")
+    (tmp_path / "alice" / "b.py").write_text(CODE, encoding="utf-8-sig")
+    (tmp_path / "bob").mkdir()
+    (tmp_path / "bob" / "main.py").write_text(CODE, encoding="utf-8")
+
+    submissions = server._read_files_from_dir(tmp_path)
+
+    assert "\ufeff" not in submissions["alice.py"]

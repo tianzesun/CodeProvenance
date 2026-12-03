@@ -2544,6 +2544,47 @@ def _unique_child_path(root_dir: PathLib, relative_path: PathLib) -> PathLib:
         counter += 1
 
 
+def _decode_submission(raw: bytes) -> str:
+    """Decode an uploaded source file without silently losing its text.
+
+    Files were read as UTF-8 with ``errors="ignore"``. A UTF-16 file (Visual
+    Studio, PowerShell ``>``) became NUL-interleaved noise, so a student's exact
+    copy saved as UTF-16 scored 0.08 against the original. UTF-16 is detected by
+    its byte-order mark; non-UTF-8 bytes fall back to Windows-1252 rather than
+    being dropped. A UTF-8 byte-order mark is removed here too: scoring strips one
+    only at the start of a submission, so a BOM on the second file of a student
+    folder survived the join and moved the AI score (0.176 to 0.136 in a probe).
+    """
+    if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return raw.decode("utf-16", errors="replace")
+    try:
+        return raw.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return raw.decode("cp1252", errors="replace")
+
+
+def _student_folder_depth(paths: list[PathLib]) -> int:
+    """How many wrapper folders sit above the student folders.
+
+    The wrapper is the folder every file in a folder shares (``A1`` in
+    ``A1/alice/main.py``). It used to be taken over all files, so one loose file
+    at the top (``solution.py`` beside ``A1/alice/``) made it "" and the whole
+    ``A1`` folder, every student, was joined into one submission. Loose files
+    now count only when the shared folder holds files directly and no student
+    subfolders (``alice/a.py`` beside ``alice.py``): that folder is then one
+    student, as before.
+    """
+    foldered = [path for path in paths if len(path.parts) > 1]
+    if not foldered:
+        return 0
+    wrapper = os.path.commonpath([str(path.parent) for path in foldered])
+    depth = len(PathLib(wrapper).parts) if wrapper not in {"", "."} else 0
+    has_loose_files = len(foldered) < len(paths)
+    if has_loose_files and not any(len(path.parts) > depth + 1 for path in foldered):
+        return 0
+    return depth
+
+
 def _read_files_from_dir(
     directory: PathLib, *, group_folders: bool = True
 ) -> dict[str, str]:
@@ -2564,12 +2605,14 @@ def _read_files_from_dir(
             continue
         # Reserved "starter" subdirectory holds instructor-provided templates;
         # those files must never be read back as student submissions (they
-        # would inflate pair results).
+        # would inflate pair results). Only the job's own top-level folder is
+        # reserved: a student who worked inside ``alice/starter/`` used to be
+        # dropped from the analysis without a warning.
         relative = f.relative_to(directory)
-        if "starter" in relative.parts:
+        if relative.parts[0] == "starter":
             continue
         try:
-            content = f.read_text(encoding="utf-8", errors="ignore")
+            content = _decode_submission(f.read_bytes())
         except Exception as e:
             logger.warning(f"Skipping {f.name}: {e}")
             continue
@@ -2578,8 +2621,7 @@ def _read_files_from_dir(
 
     folders: dict[tuple[str, ...], list[PathLib]] = defaultdict(list)
     if group_folders and files:
-        wrapper = os.path.commonpath([str(path.parent) for path in files])
-        depth = len(PathLib(wrapper).parts) if wrapper not in {"", "."} else 0
+        depth = _student_folder_depth(list(files))
         for path in files:
             if len(path.parts) > depth + 1:
                 folders[path.parts[: depth + 1]].append(path)
@@ -12075,34 +12117,16 @@ def _run_benchmark_background(
             _progress("Running IntegrityDesk engine…")
             t0 = time.perf_counter()
             try:
-                import os as _os
-
-                orig_emb = _os.environ.get("EMBEDDING_RUNTIME")
-                disable_emb = False
-                try:
-                    import torch
-
-                    if not torch.cuda.is_available() and settings.EMBEDDING_RUNTIME in (
-                        "local_unixcoder",
-                        "local",
-                        "unixcoder",
-                    ):
-                        disable_emb = True
-                        _os.environ["EMBEDDING_RUNTIME"] = "none"
-                except ImportError:
-                    if settings.EMBEDDING_RUNTIME in (
-                        "local_unixcoder",
-                        "local",
-                        "unixcoder",
-                    ):
-                        disable_emb = True
-                        _os.environ["EMBEDDING_RUNTIME"] = "none"
-
-                service = BatchDetectionService(threshold=0.3)
-                if explicit_pairs:
-                    results = service.compare_pairs(submissions, explicit_pairs)
-                else:
-                    results = service.compare_all_pairs(submissions)
+                # The shared guard restores EMBEDDING_RUNTIME even when the run
+                # fails. This copy restored it only on success, so one failed
+                # benchmark on a CPU host left embeddings off (embedding = 0.0)
+                # for every later analysis until the server restarted.
+                with benchmark_router._embedding_runtime_guard(settings.EMBEDDING_RUNTIME):
+                    service = BatchDetectionService(threshold=0.3)
+                    if explicit_pairs:
+                        results = service.compare_pairs(submissions, explicit_pairs)
+                    else:
+                        results = service.compare_all_pairs(submissions)
                 tool_results["integritydesk"] = {
                     "pairs": [
                         {
@@ -12118,11 +12142,6 @@ def _run_benchmark_background(
                     ]
                 }
                 _progress(f"IntegrityDesk: {len(results)} pairs analysed")
-                if disable_emb:
-                    if orig_emb:
-                        _os.environ["EMBEDDING_RUNTIME"] = orig_emb
-                    elif "EMBEDDING_RUNTIME" in _os.environ:
-                        del _os.environ["EMBEDDING_RUNTIME"]
             except Exception as exc:
                 logger.exception("IntegrityDesk benchmark failed in background job")
                 tool_results["integritydesk"] = {"error": str(exc)}

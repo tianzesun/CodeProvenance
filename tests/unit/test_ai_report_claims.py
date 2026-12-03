@@ -59,12 +59,21 @@ class TestConfidentEvidenceBlocks:
     """The report carries measured FP evidence and the code-native scope note."""
 
     def test_measured_fp_evidence_present(self) -> None:
-        """The post-recalibration human-FP numbers are stated in the report."""
+        """The report states the measured human-FP numbers from the baseline artifact."""
+        data = json.loads(_BASELINE_PATH.read_text(encoding="utf-8"))
+        student = data["corpora"]["kaggle_student_code"]
         html = build_ai_originality_report_html(_job())
         assert "Measured, not asserted" in html
-        assert "2.3%" in html
-        assert "9.8%" in html
+        assert f"{student['fp_at_0.70']:.1%}" in html
+        assert f"{student['fp_at_0.40']:.1%}" in html
+        assert f"measured {data['measured_at']}" in html
         assert "174" in html
+
+    def test_stale_september_figures_removed(self) -> None:
+        """The 2026-09-21 figures (2.3% / 9.8%) must not resurface in the report."""
+        html = build_ai_originality_report_html(_job())
+        assert "9.8%" not in html
+        assert "2026-09-21 recalibration" not in html
 
     def test_turnitin_scope_note_present(self) -> None:
         """The report states why a code-native detector beats a prose one."""
@@ -80,16 +89,16 @@ class TestConfidentEvidenceBlocks:
 
 
 class TestBaselineArtifactMatchesDoc:
-    """human_fp_baseline.json serves the post-recalibration numbers."""
+    """human_fp_baseline.json serves the latest measured numbers."""
 
-    def test_recalibrated_flag_rates(self) -> None:
-        """Flag rates match docs/HUMAN_FP_BASELINE.md § Recalibration."""
+    def test_measured_flag_rates(self) -> None:
+        """Flag rates match docs/HUMAN_FP_BASELINE.md § Re-measurement 2026-12-02."""
         data = json.loads(_BASELINE_PATH.read_text(encoding="utf-8"))
         student = data["corpora"]["kaggle_student_code"]
-        assert data["measured_at"].startswith("2026-09-21")
-        assert student["fp_at_0.70"] == 0.023
-        assert student["fp_at_0.50"] == 0.034
-        assert student["fp_at_0.40"] == 0.098
+        assert data["measured_at"].startswith("2026-12-02")
+        assert student["fp_at_0.70"] == 0.029
+        assert student["fp_at_0.50"] == 0.035
+        assert student["fp_at_0.40"] == 0.052
 
     def test_control_corpora_stay_clean(self) -> None:
         """Community/expert human code still flags 0% at every band."""

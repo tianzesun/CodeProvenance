@@ -130,7 +130,7 @@ off by default (`ai_ensemble_config.yaml`) · **PARTIAL** = works but limited ·
 | 11 | History / institutional review trail | **LIVE** | **LIVE** | **LIVE** | Ours: jobs + `/ai-detector/results/[id]`. |
 | 12 | Language coverage (detection) | **PARTIAL** | prose: English + others | — | Frontend advertises `.kt`/`.swift`; signals are Python-weighted (AST extractor tuned for Python; other languages fall back to generic signals). **2026-08-14:** tree-sitter AST now parses all advertised languages (Python/Java/C/C++/C#/JS/TS/Go/Rust); fixed TypeScript loader resolving `language_typescript` (was silently falling back to lexical). Kotlin/Swift remain lexical-only (bindings not installed). |
 | 13 | Non-native-English / L2 caveat handling | MISSING (n/a, code) | **LIVE** (documented L2 limitation) | BEST | For code the analogue is "non-expert student style"; not modeled. |
-| 14 | Adversarial / obfuscation resistance testing | **MISSING** | partial | par | No test suite for paraphrasing/refactoring/comment-stripping attacks on our detector. |
+| 14 | Adversarial / obfuscation resistance testing | **PARTIAL** (tested 2026-08-14) | partial | par | `tests/unit/test_ai_detector_adversarial.py` freezes the heuristic path's response to comment-stripping, whitespace regularization, identifier paraphrase and their combination. It records which signals each attack defeats; it does not show resistance. |
 | 15 | Published false-positive-rate targets | **LIVE** (measured + in-product) | **LIVE** (<1% claimed at ≥20% AI at launch; revised rate later withheld; independent estimates 5–20%) | par | Human-code FP measured and surfaced in-product (accuracy page, results banner, dossier) since the 2026-09-21 recalibration: **2.3%** of novice student Python flags at the 0.70 high band (9.8% at 0.40), 0% on community code — `docs/HUMAN_FP_BASELINE.md`. |
 | 16 | External holdout beyond one dataset | **PARTIAL** (measured 2026-11-06) | **LIVE** | par | CoDet-M4 Python, source-balanced: final AUC **0.523** (ML alone 0.667, heuristic 0.458) — see "External holdout" above. Accuracy numbers still come from AIGCodeSet; no student-code holdout yet. FPR validation UI exists (`/tools/fpr-validation`). |
 | 17 | Score-as-signal framing (not proof) | **LIVE** | **LIVE** | BEST | Both explicitly tell users not to treat scores as sole basis for action. |
@@ -161,9 +161,11 @@ off by default (`ai_ensemble_config.yaml`) · **PARTIAL** = works but limited ·
    (CoDet-M4) put the live blend at AUC 0.523, so the AIGCodeSet 0.591 does
    not transfer. The ML classifier does transfer (0.667); the heuristic
    path is the weak link on short code.
-5. **No adversarial-resistance suite.** No automated tests for paraphrase /
-   comment-stripping / refactor attacks; a credulous humanizer would defeat the
-   heuristic path.
+5. **Weak adversarial resistance.** A credulous humanizer still defeats the
+   heuristic path. **2026-08-14:** `tests/unit/test_ai_detector_adversarial.py`
+   now records, as regression tests, which signals comment-stripping,
+   whitespace regularization and identifier paraphrase defeat; it documents
+   the weakness rather than fixing it.
 6. **Language overclaim.** `.kt`/`.swift` advertised in the upload UI while the
    feature kit is Python-weighted — a correctness-of-claims issue. **Addressed
    (2026-08-14):** the upload page now qualifies that Kotlin/Swift get lexical +

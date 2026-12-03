@@ -151,3 +151,27 @@ def test_a_normal_pair_is_not_marked_as_held(service) -> None:
     (result,) = service.compare_all_pairs({"a.py": code, "b.py": code + "\n# x\n"})
 
     assert result.review_hold is None
+
+
+def test_tied_scores_rank_in_a_stable_order() -> None:
+    """Ties (every held pair is 0.5) are ordered by file names, not thread timing."""
+    from src.backend.application.services.batch_detection_service import (
+        ComparisonResult,
+        _ranking_key,
+    )
+
+    results = [
+        ComparisonResult("c.py", "d.py", 0.5, "MEDIUM"),
+        ComparisonResult("a.py", "b.py", 0.5, "MEDIUM"),
+        ComparisonResult("e.py", "f.py", 0.9, "CRITICAL"),
+        ComparisonResult("a.py", "c.py", 0.5, "MEDIUM"),
+    ]
+
+    ranked = sorted(results, key=_ranking_key)
+
+    assert [(r.file_a, r.file_b) for r in ranked] == [
+        ("e.py", "f.py"),
+        ("a.py", "b.py"),
+        ("a.py", "c.py"),
+        ("c.py", "d.py"),
+    ]

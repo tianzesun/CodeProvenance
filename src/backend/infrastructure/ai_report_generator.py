@@ -205,6 +205,39 @@ def _score_band(score: float) -> dict[str, Any]:
     return dict(_SCORE_BANDS[-1], display="0%")
 
 
+def _measured_fp_sentence() -> str:
+    """The report's false-positive statement, read from the measured baseline.
+
+    The figures used to be typed into the report, so after the detector changed
+    the report still quoted the September run (2.3% / 9.8%) while the artifact
+    the rest of the product reads had moved on.
+    """
+    from src.backend.engines.ai.fp_baseline import (
+        baseline_measured_at,
+        load_human_fp_baseline,
+    )
+
+    corpora = load_human_fp_baseline().get("corpora") or {}
+    student = corpora.get("kaggle_student_code") or {}
+    controls = [corpus for name, corpus in corpora.items() if name != "kaggle_student_code"]
+    if not all(isinstance(student.get(key), (int, float)) for key in ("fp_at_0.70", "fp_at_0.40")):
+        return "False-positive rates on known-human code are not available for this build."
+    control_count = sum(int(corpus.get("count") or 0) for corpus in controls)
+    control_max = max(
+        (float(corpus.get(key) or 0.0) for corpus in controls for key in corpus if key.startswith("fp_at_")),
+        default=0.0,
+    )
+    measured = baseline_measured_at()
+    return (
+        f"Run against known-human code, the production detector flags "
+        f"{student['fp_at_0.70']:.1%} of {student.get('count', 0)} real novice student "
+        f"submissions at the &ge;0.70 high band and {student['fp_at_0.40']:.1%} at &ge;0.40"
+        + (f" (measured {_esc(measured)})" if measured else "")
+        + f"; experienced and community human code scores at most {control_max:.0%} at any "
+        f"band (n={student.get('count', 0)} student / {control_count} control files)."
+    )
+
+
 def _band_interpretation_table(active_label: str) -> str:
     """Build the 'How to Read This Score' band table for the report.
 
@@ -648,12 +681,8 @@ def build_ai_originality_report_html(job: dict[str, Any]) -> str:
         "<div class='notice' style='background:#f0fdf4;border-color:#bbf7d0;"
         "color:#166534'>"
         "<strong style='color:#14532d'>Measured, not asserted.</strong> "
-        "Run against known-human code, the production detector flags 2.3% of "
-        "174 real novice student submissions at the &ge;0.70 high band and "
-        "9.8% at &ge;0.40 after the 2026-09-21 recalibration; experienced and "
-        "community human code scores 0% at every band (n=174 student / "
-        "107 control files)."
-        "</div>"
+        + _measured_fp_sentence()
+        + "</div>"
         "<div class='notice'>"
         "<strong>Built for source code.</strong> Commercial AI-writing "
         "indicators are calibrated for prose: Turnitin's own file requirements "
