@@ -120,7 +120,7 @@ scratch evaluation but **not into this branch**, because:
 
   Of the labelled pairs, 15 of 99 copies and 47 of 193 innocent pairs scored higher, and one
   innocent pair crossed a band. Recall did not move. That confirms holding the patch back
-  until a retrain. (Kaggle labels are in-sample and partly wrong, see `docs/BENCHMARK_WORK.md`,
+  until a retrain. (Kaggle labels are partly wrong, see `docs/BENCHMARK_WORK.md`,
   but the direction is clear.) The baseline AUC of 0.880 is close to the 25 Oct 0.874.
 
 **Recommendation:** apply the patch on the GPU host, retrain learned fusion

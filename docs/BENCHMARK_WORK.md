@@ -82,8 +82,11 @@ Findings:
   lines than caught copies (median 44% vs 32%), and most are same-task variants no rule can call
   either way. Only 3 of 193 negatives are objectively wrong, so relabelling would not change
   training, but tuning on these labels would teach the product to pass renamed copies. Measure
-  false flags on ConPlag (`--datasets conplag`, annotated verdicts) instead. Both corpora are in
-  the learned-fusion training set, so their labelled-pair metrics are in-sample.
+  false flags on ConPlag (`--datasets conplag`, annotated verdicts) instead. The shipped
+  learned-fusion artifact (2026-12-08, like the 2026-08-22 one before it) was trained on IR-Plag and ConPlag only (its metadata
+  lists `datasets: ['IR-Plag-Dataset', 'conplag']`), so Kaggle metrics are out of sample and
+  ConPlag labelled-pair metrics are in-sample. The training runner defaults to every supported
+  corpus, Kaggle included: a retrain with the defaults would make Kaggle in-sample too.
 
 ## ConPlag class evaluation (November 2026)
 
@@ -114,8 +117,8 @@ Findings:
   templates too, and the copied cores are rewritten at token level.
 - **Lowering the threshold is not a fix**: 76 of 251 copies score under 0.3. Band moves stay gated
   on the student holdout.
-- ConPlag and Kaggle are both in the learned-fusion training set, so their labelled-pair metrics
-  are in-sample; the per-class share of pairs flagged is mostly over unlabelled pairs.
+- ConPlag is in the shipped learned-fusion training set (Kaggle is not), so these labelled-pair
+  metrics are in-sample; the per-class share of pairs flagged is mostly over unlabelled pairs.
 
 ## Reproducible baseline and structural containment (8 December 2026)
 
