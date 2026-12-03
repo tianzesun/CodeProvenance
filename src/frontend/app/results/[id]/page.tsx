@@ -797,6 +797,12 @@ export default function ResultsPage() {
       ? `Also compared with ${previousTerm.archived_submissions || 0} submission${previousTerm.archived_submissions === 1 ? '' : 's'} from ${(previousTerm.offerings || []).join(', ')}: ${previousTerm.matches || 0} match${previousTerm.matches === 1 ? '' : 'es'} at or above the threshold. Earlier submissions appear in pairs with their course and term in brackets.`
       : previousTerm.note || null
     : null;
+  // Pairs the engines could not score are not in the table; say which, or a
+  // missing pair reads as "not similar".
+  const failedPairs = Array.isArray(job?.failed_pairs) ? job.failed_pairs : [];
+  const failedPairsNote = failedPairs.length > 0
+    ? `${failedPairs.length} pair${failedPairs.length === 1 ? '' : 's'} could not be compared and ${failedPairs.length === 1 ? 'is' : 'are'} not listed: ${failedPairs.slice(0, 5).map((pair) => `${pair.file_a} / ${pair.file_b}`).join('; ')}${failedPairs.length > 5 ? '; …' : ''}. Run the check again; if it repeats, report error ID ${failedPairs[0].error_id}.`
+    : null;
 
   // Keyboard navigation: J/K or ArrowLeft/ArrowRight when drawer is open
   useEffect(() => {
@@ -952,6 +958,11 @@ export default function ResultsPage() {
           {commonCodeNote && (
             <div className="border-t border-slate-200 px-5 py-3 text-xs leading-relaxed text-slate-500 dark:border-slate-800 dark:text-slate-400">
               {commonCodeNote}
+            </div>
+          )}
+          {failedPairsNote && (
+            <div className="border-t border-slate-200 px-5 py-3 text-xs leading-relaxed text-amber-700 dark:border-slate-800 dark:text-amber-400">
+              {failedPairsNote}
             </div>
           )}
           {previousTermNote && (

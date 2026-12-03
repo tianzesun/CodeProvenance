@@ -9845,6 +9845,8 @@ async def _run_analysis_in_workspace(
             "total_files": len(submissions),
             "total_pairs": len(results),
             "suspicious_pairs": report.get("summary", {}).get("suspicious_pairs", 0),
+            # Pairs the engines could not score: total_pairs leaves them out.
+            "failed_pairs": report.get("summary", {}).get("failed_pairs", 0),
             "average_similarity": (
                 sum(r.score for r in results) / len(results) if results else 0.0
             ),
@@ -9890,6 +9892,7 @@ async def _run_analysis_in_workspace(
                 r.score for r in results
             ).to_dict(),
             "pairs": report_pairs,
+            "failed_pairs": report.get("failed_pairs", []),
             "selected_tools": _jobs[job_id].get("selected_tools", []),
             "external_tool_results": external_tool_results,
             "assignment_mode": _jobs[job_id].get("assignment_mode"),
@@ -9969,6 +9972,9 @@ async def _run_analysis_in_workspace(
                     for r in results
                 ],
                 "summary": report.get("summary", {}),
+                # Pairs that raised during comparison, so the page can say which
+                # were never scored instead of silently showing fewer pairs.
+                "failed_pairs": report.get("failed_pairs", []),
                 "selected_tool_ids": selected_tool_ids,
                 "selected_tools": _jobs[job_id].get("selected_tools", []),
                 "external_tool_results": external_tool_results,
