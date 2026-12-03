@@ -498,6 +498,26 @@ class ASTEvidenceExtractor:
         return re.findall(r"(\w+)\s*\(", code)
 
 
+def _evidence_dict(evidence: ASTEvidence) -> dict[str, Any]:
+    """Return one file's evidence as the dictionary the feature extractor reads."""
+    return {
+        "shape_evidence": evidence.shape_evidence,
+        "semantic_calls": evidence.semantic_calls,
+        "semantic_operators": evidence.semantic_operators,
+        "control_flow_structures": evidence.control_flow_structures,
+        "variable_roles": evidence.variable_roles,
+        "function_roles": evidence.function_roles,
+        "parameter_patterns": evidence.parameter_patterns,
+        "has_react_imports": evidence.has_react_imports,
+        "has_jsx": evidence.has_jsx,
+        "component_names": evidence.component_names,
+        "hook_usage": evidence.hook_usage,
+        "boilerplate_patterns": evidence.boilerplate_patterns,
+        "boilerplate_discount": evidence.boilerplate_discount,
+        "divergence_score": evidence.divergence_score,
+    }
+
+
 def extract_ast_evidence(
     code_a: str, code_b: str, file_type: str = "CODE"
 ) -> dict[str, Any]:
@@ -510,38 +530,11 @@ def extract_ast_evidence(
     """
     extractor = ASTEvidenceExtractor()
     evidence_a, _evidence_b = extractor.extract(code_a, code_b, file_type)
-
-    return {
-        "shape_evidence": evidence_a.shape_evidence,
-        "semantic_calls": evidence_a.semantic_calls,
-        "semantic_operators": evidence_a.semantic_operators,
-        "control_flow_structures": evidence_a.control_flow_structures,
-        "variable_roles": evidence_a.variable_roles,
-        "function_roles": evidence_a.function_roles,
-        "parameter_patterns": evidence_a.parameter_patterns,
-        "has_react_imports": evidence_a.has_react_imports,
-        "has_jsx": evidence_a.has_jsx,
-        "component_names": evidence_a.component_names,
-        "hook_usage": evidence_a.hook_usage,
-        "boilerplate_patterns": evidence_a.boilerplate_patterns,
-        "boilerplate_discount": evidence_a.boilerplate_discount,
-        "divergence_score": evidence_a.divergence_score,
-    }
+    return _evidence_dict(evidence_a)
 
 
-def compute_ast_layer_scores(
-    code_a: str, code_b: str, file_type: str = "CODE"
-) -> dict[str, float]:
-    """Backwards-compatible function that returns evidence-based scores.
-
-    NOTE: These are derived from evidence, not direct similarity scores.
-    The rule engine makes the final decision.
-    """
-    evidence = extract_ast_evidence(code_a, code_b, file_type)
-
-    # Compute scores from evidence (for backwards compatibility)
-    # These are NOT the final decision - just evidence for the rule engine
-
+def _evidence_layer_scores(evidence: dict[str, Any]) -> dict[str, float]:
+    """Layer scores derived from one file's evidence (see compute_ast_layer_scores)."""
     # Shape score from node counts
     shape_score = 0.0
     if evidence["shape_evidence"]:
@@ -589,6 +582,32 @@ def compute_ast_layer_scores(
         "component_similarity": len(evidence["component_names"]) * 0.1,
         "boilerplate_discount": discount,
         "final_score": min(1.0, max(0.0, final_score)),
-        "divergence_score": divergence,
+    }
+
+
+def compute_ast_layer_scores(
+    code_a: str, code_b: str, file_type: str = "CODE"
+) -> dict[str, float]:
+    """Backwards-compatible function that returns evidence-based scores.
+
+    NOTE: These are derived from evidence, not direct similarity scores.
+    The rule engine makes the final decision.
+
+    Each layer score is the mean of the two files' scores, so a pair scores the
+    same in either order. Only file A's evidence used to count: the learned
+    fusion model weights this feature at about -2.9 logits, so a pair's score
+    moved by up to 0.21 with the file names (4% of labelled Kaggle and ConPlag
+    pairs changed band). Divergence is already symmetric, and averaging matched
+    or slightly beat the old score on both corpora with the shipped model.
+    """
+    extractor = ASTEvidenceExtractor()
+    evidence_a, evidence_b = extractor.extract(code_a, code_b, file_type)
+    evidence = _evidence_dict(evidence_a)
+    scores_a = _evidence_layer_scores(evidence)
+    scores_b = _evidence_layer_scores(_evidence_dict(evidence_b))
+    scores = {name: (scores_a[name] + scores_b[name]) / 2 for name in scores_a}
+    return {
+        **scores,
+        "divergence_score": evidence["divergence_score"],
         "evidence": evidence,
     }

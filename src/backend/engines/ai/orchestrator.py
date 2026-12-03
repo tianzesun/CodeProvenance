@@ -369,6 +369,16 @@ class AIDetectionOrchestrator:
                 )
         else:
             fused_probability = self._heuristic_fuse(signals)
+            if (ensemble_result or {}).get("classifier_status") == "feature_mismatch":
+                # The code LM scores Python only, so every other language gets the
+                # statistical perplexity the classifier was not trained on, and the
+                # ensemble drops it. Java, C++ or JS scores used to read the same as
+                # Python ones although no measured figure covers them.
+                fusion_notes.append(
+                    "Classifier not applied to this language — the score rests on style "
+                    "heuristics only; the measured accuracy and false-positive figures "
+                    "are for Python"
+                )
 
         # Apply the learned calibrator (trained via /api/ai-detect/retrain) to the
         # fused score so shared calibration feedback affects the live path. It

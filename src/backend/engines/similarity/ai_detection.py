@@ -47,8 +47,10 @@ _LLM_COMMENT_PATTERNS: list[re.Pattern] = [
         re.IGNORECASE,
     ),
     re.compile(r"#\s*(Note:|Note that|TODO:|FIXME:|Step \d+:)", re.IGNORECASE),
+    # ``#(?!define\b)``: a C/C++ ``#define`` is a directive, not an LLM comment.
+    # It matched "Define" here and lifted a macro-using human C file to 0.388.
     re.compile(
-        r"#\s*(Initialize|Create|Define|Compute|Calculate|Return|Check|Handle)\b",
+        r"#(?!define\b)\s*(Initialize|Create|Define|Compute|Calculate|Return|Check|Handle)\b",
         re.IGNORECASE,
     ),
     # NOTE: this list previously contained a pattern matching ANY 3+ word

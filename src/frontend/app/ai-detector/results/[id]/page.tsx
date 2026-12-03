@@ -732,7 +732,7 @@ export default function AIDetectorReportPage() {
             {fpHigh !== null && fpMedium !== null ? (
               <>
                 Measured on real student code: this detector flags {fpHigh} of human novice submissions at the high
-                band and {fpMedium} at the medium band.{' '}
+                band and {fpMedium} at the medium band or above.{' '}
               </>
             ) : null}
             AI-detection scores can be wrong in both directions. Scores below are screening signals for a human

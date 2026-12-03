@@ -244,3 +244,29 @@ needed. A 20% reading on a 12-line snippet is not a verdict from the trained
 model, and the product no longer presents it as one.
 
 
+
+## Re-measurement (2026-12-02): the in-product figures, refreshed
+
+The artifact the product reads (`src/backend/engines/ai/human_fp_baseline.json`) still served
+the 2026-09-21 run, from before the classifier and the code LM were enabled. It is now
+regenerated from `python scripts/measure_human_fp.py --dump-scores` on the current `main`
+detector (GPU host, `microsoft/CodeGPT-small-py` cached, `HF_HUB_OFFLINE=1`, 65 s):
+
+| Student corpus (n=174) | 2026-09-21 (was shown) | 2026-11-06 | **2026-12-02 (now shown)** |
+| --- | ---: | ---: | ---: |
+| flagged @0.40 | 9.8% (17) | 5.2% | **5.2% (9)** |
+| flagged @0.50 | 3.4% | 3.4% | **3.5% (6)** |
+| flagged @0.70 | 2.3% (4) | 2.9% | **2.9% (5)** |
+
+Controls (IR-Plag originals n=7, PoolC n=100) stay at 0% in every band. So the product
+**understated** the high-band rate (2.3% vs 2.9%; Wilson 95% interval now 1.2%–6.6%) and
+overstated the medium one. The ≥0.40 figure includes the high band; the product copy now says
+"at or above" rather than "in" the medium band (in-band [0.40, 0.70) is 4 of 174, 2.3%).
+
+The HTML AI report used to type these figures in; it now reads them from the artifact, so the
+next re-measure only needs the JSON regenerated.
+
+Non-Python files never reach the classifier: the code LM only scores Python, the statistical
+fallback does not match the classifier's training perplexity, and the ensemble then drops the
+classifier (`ensemble.py`, `feature_mismatch`). These figures, all from Python, therefore say
+nothing about Java or C-family files, which are scored by the heuristic path alone.
