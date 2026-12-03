@@ -621,6 +621,43 @@ def _is_code_file(filename: str) -> bool:
     return PathLib(filename).suffix.lower() in ALLOWED_EXTENSIONS
 
 
+#: Archive suffixes inside an upload. They are not opened (a Canvas export can nest
+#: each student's own zip), so the job names them instead of dropping them silently.
+NESTED_ARCHIVE_EXTENSIONS = {".zip", ".tar", ".gz", ".tgz", ".bz2", ".xz", ".7z", ".rar"}
+#: How many skipped file names a job keeps; the count stays exact beyond it.
+MAX_SKIPPED_FILES_LISTED = 100
+
+
+def _note_skipped_file(skipped: list[dict[str, str]] | None, name: str) -> None:
+    """Record an uploaded file that will not be compared, and why.
+
+    Args:
+        skipped: The list to append to; None when the caller does not track them.
+        name: The file's path inside the upload, as the professor named it.
+    """
+    if skipped is None:
+        return
+    display = "/".join(part for part in PathLib(name).parts if part not in {"", ".", "..", "/"})
+    suffix = PathLib(name).suffix.lower()
+    reason = "nested_archive" if suffix in NESTED_ARCHIVE_EXTENSIONS else "unsupported_type"
+    skipped.append({"path": display or name, "reason": reason})
+
+
+def _skipped_files_summary(skipped: list[dict[str, str]]) -> dict[str, Any] | None:
+    """The job's record of skipped upload files: exact count, first names; None if none.
+
+    Args:
+        skipped: Entries from ``_note_skipped_file``.
+
+    Returns:
+        ``{"count": n, "files": [...]}`` with at most ``MAX_SKIPPED_FILES_LISTED``
+        entries, or None when nothing was skipped.
+    """
+    if not skipped:
+        return None
+    return {"count": len(skipped), "files": skipped[:MAX_SKIPPED_FILES_LISTED]}
+
+
 def _check_submission_size(filename: str, content: bytes) -> str | None:
     """Validate one submission against the per-file upload limits.
 
@@ -2478,7 +2515,24 @@ class UploadTooLargeError(Exception):
     """Raised when an upload violates the per-file size or line limits."""
 
 
-def _extract_zip(zip_path: PathLib, target_dir: PathLib) -> list[str]:
+def _extract_zip(
+    zip_path: PathLib,
+    target_dir: PathLib,
+    skipped: list[dict[str, str]] | None = None,
+) -> list[str]:
+    """Extract the code files of an upload archive into ``target_dir``.
+
+    Args:
+        zip_path: The uploaded archive.
+        target_dir: The job directory to extract into.
+        skipped: When given, collects members that are not extracted (nested
+            archives, unsupported file types). Folders and macOS metadata are
+            not listed. They used to be dropped without a word, so a Canvas
+            export of ``.cc`` files or per-student zips lost students silently.
+
+    Returns:
+        Paths of the extracted files.
+    """
     extracted = []
     with zipfile.ZipFile(zip_path, "r") as zf:
         for member in zf.namelist():
@@ -2526,6 +2580,8 @@ def _extract_zip(zip_path: PathLib, target_dir: PathLib) -> list[str]:
                     raise UploadTooLargeError(error)
                 target.write_bytes(payload)
                 extracted.append(str(target))
+            else:
+                _note_skipped_file(skipped, member)
     return extracted
 
 
@@ -8088,11 +8144,14 @@ def apply_semantic_transforms(code: str, language: str) -> str:
 
 #: Per-upload choices that outrank workspace settings for one job.
 UPLOAD_CHOICE_KEYS = ("source_scan_enabled_override", "previous_term_override")
+#: Upload facts the analysis keeps on the job: the files it did not read.
+UPLOAD_CARRIED_KEYS = (*UPLOAD_CHOICE_KEYS, "skipped_files")
 
 
 def _upload_choices(job_id: str) -> dict[str, Any]:
+    """What the upload endpoint recorded that the analysis (maybe a worker) needs."""
     job = _jobs.get(job_id) or {}
-    return {key: job[key] for key in UPLOAD_CHOICE_KEYS if key in job}
+    return {key: job[key] for key in UPLOAD_CARRIED_KEYS if key in job}
 
 
 def _previous_term_override(value: str | None) -> str | JSONResponse | None:
@@ -8245,8 +8304,11 @@ async def upload_files(
 
     saved_files = []
     oversized: list[str] = []
+    skipped: list[dict[str, str]] = []
     max_file_bytes = settings.MAX_FILE_SIZE_MB * 1024 * 1024
     for f in files:
+        if f.filename and not _is_code_file(f.filename):
+            _note_skipped_file(skipped, PathLib(f.filename).name)
         if f.filename and _is_code_file(f.filename):
             # One byte past the limit is enough to reject without buffering the rest.
             content = await f.read(max_file_bytes + 1)
@@ -8276,6 +8338,8 @@ async def upload_files(
         return JSONResponse(
             status_code=400, content={"error": "At least 2 code files are required"}
         )
+    if skipped:
+        _jobs[job_id]["skipped_files"] = _skipped_files_summary(skipped)
 
     dispatch_analysis(
         job_id=job_id,
@@ -8367,8 +8431,9 @@ async def upload_zip(
         )
     zip_path.write_bytes(content)
 
+    skipped: list[dict[str, str]] = []
     try:
-        extracted = _extract_zip(zip_path, job_dir)
+        extracted = _extract_zip(zip_path, job_dir, skipped=skipped)
     except UploadTooLargeError as exc:
         _discard_upload(job_id, job_dir)
         return JSONResponse(status_code=400, content={"error": str(exc)})
@@ -8390,6 +8455,8 @@ async def upload_zip(
         return JSONResponse(
             status_code=400, content={"error": "Zip must contain at least 2 code files"}
         )
+    if skipped:
+        _jobs[job_id]["skipped_files"] = _skipped_files_summary(skipped)
 
     starter_sources, starter_error = await _save_starter_files(starter_files, job_dir)
     if starter_error:
@@ -8541,6 +8608,7 @@ async def detect_ai_generated_code(
     job_dir.mkdir(parents=True, exist_ok=True)
 
     uploads = list(files or [])
+    skipped: list[dict[str, str]] = []
 
     for upload in uploads:
         if not upload.filename:
@@ -8550,7 +8618,9 @@ async def detect_ai_generated_code(
         target = job_dir / filename
         target.write_bytes(content)
         if filename.lower().endswith(".zip"):
-            _extract_zip(target, job_dir)
+            _extract_zip(target, job_dir, skipped=skipped)
+        elif not _is_code_file(filename):
+            _note_skipped_file(skipped, filename)
 
     submissions = _read_files_from_dir(job_dir)
     if not submissions:
@@ -8610,6 +8680,7 @@ async def detect_ai_generated_code(
         "owner_user_email": current_user.get("email") if current_user else None,
         "selected_tool_ids": ["ai_detector"],
         "selected_tools": ["AI Detector"],
+        "skipped_files": _skipped_files_summary(skipped),
         # Store first 4 KB of each file for the report code preview
         "submissions": {k: v[:4096] for k, v in submissions.items()},
     }
@@ -9464,6 +9535,7 @@ async def _run_analysis_in_workspace(
     # endpoint. `_jobs[job_id]` is fully rebuilt below, so capture it first.
     _source_scan_override = _jobs.get(job_id, {}).get("source_scan_enabled_override")
     _previous_term_choice = _jobs.get(job_id, {}).get("previous_term_override")
+    _skipped_files = _jobs.get(job_id, {}).get("skipped_files")
     # Guest flags are set by the upload endpoint and must survive this rebuild,
     # otherwise the job would quietly become a persisted, workspace-less job.
     _guest_flags = _guest_job_flags(current_user)
@@ -9516,6 +9588,8 @@ async def _run_analysis_in_workspace(
         _jobs[job_id]["source_scan_enabled_override"] = bool(_source_scan_override)
     if _previous_term_choice:
         _jobs[job_id]["previous_term_override"] = _previous_term_choice
+    if _skipped_files:
+        _jobs[job_id]["skipped_files"] = _skipped_files
     _persist_job(job_id)
 
     try:
@@ -9893,6 +9967,8 @@ async def _run_analysis_in_workspace(
             ).to_dict(),
             "pairs": report_pairs,
             "failed_pairs": report.get("failed_pairs", []),
+            # Uploaded files that were not compared (unsupported type, nested archive).
+            "skipped_files": _jobs[job_id].get("skipped_files"),
             "selected_tools": _jobs[job_id].get("selected_tools", []),
             "external_tool_results": external_tool_results,
             "assignment_mode": _jobs[job_id].get("assignment_mode"),

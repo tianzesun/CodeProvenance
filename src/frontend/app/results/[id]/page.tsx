@@ -797,6 +797,13 @@ export default function ResultsPage() {
       ? `Also compared with ${previousTerm.archived_submissions || 0} submission${previousTerm.archived_submissions === 1 ? '' : 's'} from ${(previousTerm.offerings || []).join(', ')}: ${previousTerm.matches || 0} match${previousTerm.matches === 1 ? '' : 'es'} at or above the threshold. Earlier submissions appear in pairs with their course and term in brackets.`
       : previousTerm.note || null
     : null;
+  // Uploaded files that were never compared (unsupported type, a zip inside the
+  // zip): a student whose work only came in that form is otherwise just missing.
+  const skippedFiles = job?.skipped_files;
+  const skippedCount = Number(skippedFiles?.count) || 0;
+  const skippedFilesNote = skippedCount > 0
+    ? `${skippedCount} uploaded file${skippedCount === 1 ? ' was' : 's were'} not compared (an unsupported file type, or an archive inside the upload): ${(skippedFiles.files || []).slice(0, 5).map((file) => file.path).join(', ')}${skippedCount > 5 ? ', …' : ''}. Extract nested archives and upload again if those files hold student work.`
+    : null;
   // Pairs the engines could not score are not in the table; say which, or a
   // missing pair reads as "not similar".
   const failedPairs = Array.isArray(job?.failed_pairs) ? job.failed_pairs : [];
@@ -958,6 +965,11 @@ export default function ResultsPage() {
           {commonCodeNote && (
             <div className="border-t border-slate-200 px-5 py-3 text-xs leading-relaxed text-slate-500 dark:border-slate-800 dark:text-slate-400">
               {commonCodeNote}
+            </div>
+          )}
+          {skippedFilesNote && (
+            <div className="border-t border-slate-200 px-5 py-3 text-xs leading-relaxed text-amber-700 dark:border-slate-800 dark:text-amber-400">
+              {skippedFilesNote}
             </div>
           )}
           {failedPairsNote && (
