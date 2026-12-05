@@ -134,6 +134,39 @@ def test_loose_top_level_file_keeps_students_separate(tmp_path) -> None:
     assert sorted(submissions) == ["alice.py", "bob.py", "carol.py", "solution.py"]
 
 
+def test_loose_file_inside_a_wrapper_keeps_students_separate(tmp_path) -> None:
+    """A file beside ``submissions/A1/<student>/`` must not merge the class either."""
+    (tmp_path / "submissions").mkdir()
+    (tmp_path / "submissions" / "rubric.py").write_text(CODE)
+    for student in ("alice", "bob"):
+        folder = tmp_path / "submissions" / "A1" / student
+        folder.mkdir(parents=True)
+        (folder / "main.py").write_text(f"def solve():\n    return '{student}'\n")
+
+    submissions = server._read_files_from_dir(tmp_path)
+
+    assert sorted(submissions) == ["alice.py", "bob.py", "submissions__rubric.py"]
+
+
+@pytest.mark.parametrize(
+    ("layout", "expected"),
+    [
+        # No loose files: the shared folder is a wrapper (old commonpath behaviour).
+        (["A1/alice/a.py", "A1/bob/a.py"], ["alice.py", "bob.py"]),
+        # A folder beside a loose file, with no subfolders, is one student.
+        (["alice/a.py", "alice/b.py", "alice.py"], ["alice.py", "alice_2.py"]),
+    ],
+)
+def test_student_folder_grouping_is_unchanged(tmp_path, layout, expected) -> None:
+    """Layouts the wrapper fix must leave alone."""
+    for index, rel in enumerate(layout):
+        path = tmp_path / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"def solve():\n    return {index}\n")
+
+    assert sorted(server._read_files_from_dir(tmp_path)) == expected
+
+
 def test_student_working_in_a_starter_folder_is_kept(tmp_path) -> None:
     """Only the job's top-level ``starter/`` is reserved for the handout."""
     (tmp_path / "starter").mkdir()

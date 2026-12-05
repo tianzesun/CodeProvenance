@@ -2573,16 +2573,22 @@ def _student_folder_depth(paths: list[PathLib]) -> int:
     now count only when the shared folder holds files directly and no student
     subfolders (``alice/a.py`` beside ``alice.py``): that folder is then one
     student, as before.
+
+    The wrapper is found one level at a time, so a loose file at any wrapper
+    level is handled. Only the top level used to be: ``rubric.py`` beside
+    ``submissions/A1/<student>/`` still joined the class into one ``A1.py``.
     """
-    foldered = [path for path in paths if len(path.parts) > 1]
-    if not foldered:
-        return 0
-    wrapper = os.path.commonpath([str(path.parent) for path in foldered])
-    depth = len(PathLib(wrapper).parts) if wrapper not in {"", "."} else 0
-    has_loose_files = len(foldered) < len(paths)
-    if has_loose_files and not any(len(path.parts) > depth + 1 for path in foldered):
-        return 0
-    return depth
+    depth = 0
+    inside = list(paths)  # files under the wrapper found so far
+    while True:
+        nested = [path for path in inside if len(path.parts) > depth + 1]
+        if len({path.parts[depth] for path in nested}) != 1:
+            return depth
+        has_loose_files = len(nested) < len(inside)
+        if has_loose_files and not any(len(path.parts) > depth + 2 for path in nested):
+            return depth
+        inside = nested
+        depth += 1
 
 
 def _read_files_from_dir(
