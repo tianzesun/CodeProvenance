@@ -8103,7 +8103,9 @@ async def _save_starter_files(
         target = _unique_child_path(starter_dir, PathLib(safe_name))
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(content)
-        starter_sources.append(content.decode("utf-8", errors="ignore"))
+        # Decoded like a submission, so a UTF-16 or Windows-1252 starter file
+        # matches the students' copies instead of losing its non-ASCII text.
+        starter_sources.append(_decode_submission(content))
     return starter_sources, None
 
 
