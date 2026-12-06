@@ -2518,13 +2518,39 @@ def _extract_zip(zip_path: PathLib, target_dir: PathLib) -> list[str]:
     return extracted
 
 
-def _is_archive_junk(member_path: PathLib) -> bool:
-    """macOS Finder metadata: ``__MACOSX/`` copies and ``._name`` resource forks.
+#: Folders a student's project carries that are not their work: installed
+#: packages (a virtualenv, ``node_modules``) and version-control internals.
+#: Matched case-insensitively against the folders of an archive member.
+_ARCHIVE_DEPENDENCY_DIRS = frozenset(
+    {
+        "node_modules",
+        "bower_components",
+        "site-packages",
+        "venv",
+        ".venv",
+        "__pycache__",
+        ".git",
+        ".hg",
+        ".svn",
+    }
+)
 
-    They carry code extensions, so they used to become extra binary
-    "submissions" paired against every student.
+
+def _is_archive_junk(member_path: PathLib) -> bool:
+    """macOS Finder metadata, installed dependencies and version-control folders.
+
+    ``__MACOSX/`` copies and ``._name`` resource forks carry code extensions, so
+    they used to become extra binary "submissions" paired against every student.
+    A student who zipped a whole project folder brought a virtualenv or
+    ``node_modules``: thousands of library files that went over the per-upload
+    file limit, rejecting the whole class, or joined that student's submission
+    as code identical to any classmate who did the same.
     """
-    return "__MACOSX" in member_path.parts or member_path.name.startswith("._")
+    if "__MACOSX" in member_path.parts or member_path.name.startswith("._"):
+        return True
+    return any(
+        part.lower() in _ARCHIVE_DEPENDENCY_DIRS for part in member_path.parts[:-1]
+    )
 
 
 def _unique_child_path(root_dir: PathLib, relative_path: PathLib) -> PathLib:

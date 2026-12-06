@@ -32,6 +32,40 @@ def test_macos_archive_junk_is_not_extracted(tmp_path) -> None:
     assert [p.replace(str(out), "") for p in extracted] == ["/sub/carol.py"]
 
 
+def test_dependency_and_vcs_folders_are_not_extracted(monkeypatch, tmp_path) -> None:
+    # A student who zips their whole project folder brings a virtualenv or
+    # node_modules: thousands of library files that hit the per-upload file
+    # limit (rejecting the class) or join that student's submission as code
+    # identical to any classmate who did the same.
+    monkeypatch.setattr(server.settings, "MAX_FILES_PER_JOB", 5)
+    archive = tmp_path / "upload.zip"
+    with zipfile.ZipFile(archive, "w") as zf:
+        zf.writestr("A1/alice/main.py", CODE)
+        zf.writestr("A1/bob/main.js", "function solve(v) { return v.sort(); }\n")
+        zf.writestr("A1/bob/node_modules/lib/index.js", "module.exports = 1;\n")
+        zf.writestr("A1/carol/main.py", CODE)
+        for n in range(6):
+            zf.writestr(
+                f"A1/carol/.venv/lib/python3.12/site-packages/pkg/m{n}.py", CODE
+            )
+            zf.writestr(f"A1/dave/venv/Lib/site-packages/pkg/m{n}.py", CODE)
+        zf.writestr("A1/dave/main.py", CODE)
+        zf.writestr("A1/erin/.git/hooks/update.py", CODE)
+        zf.writestr("A1/erin/main.py", CODE)
+    out = tmp_path / "out"
+    out.mkdir()
+
+    extracted = server._extract_zip(archive, out)
+
+    assert sorted(p.replace(str(out), "") for p in extracted) == [
+        "/A1/alice/main.py",
+        "/A1/bob/main.js",
+        "/A1/carol/main.py",
+        "/A1/dave/main.py",
+        "/A1/erin/main.py",
+    ]
+
+
 def test_too_few_files_fails_the_job_visibly(monkeypatch, tmp_path) -> None:
     monkeypatch.setattr(server, "_jobs", {})
     monkeypatch.setattr(server, "REPORTS_DIR", tmp_path / "reports")
