@@ -8764,10 +8764,25 @@ def _empty_analytics_overview() -> dict[str, Any]:
             },
             {
                 "kind": "repeat",
-                "text": "No prior-warning or repeat-pattern links in the current dataset.",
+                "text": "No case links more than one flagged pair yet.",
             },
         ],
     }
+
+
+#: How many flagged pairs a case links. These describe one case only; nothing
+#: here looks at a student's earlier cases, so the labels must not suggest a
+#: "prior warning" or "repeat pattern" (they did, for any case with 2+ pairs).
+_LINKED_PAIR_BUCKETS = ("0–1 linked pairs", "2–3 linked pairs", "4+ linked pairs")
+
+
+def _linked_pair_bucket(link_count: int) -> str:
+    """Return the ``_LINKED_PAIR_BUCKETS`` label for a case's linked-pair count."""
+    if link_count <= 1:
+        return _LINKED_PAIR_BUCKETS[0]
+    if link_count <= 3:
+        return _LINKED_PAIR_BUCKETS[1]
+    return _LINKED_PAIR_BUCKETS[2]
 
 
 def _analytics_term_label(value: datetime | None) -> str:
@@ -8931,24 +8946,14 @@ async def get_analytics_overview(request: Request) -> dict[str, Any]:
             )
         ]
 
-        # ── Repeat offender buckets (linked-similarity-result count) ───────
+        # ── Linked pairs per case (the payload keys keep their old names) ──
         link_counts: dict[str, int] = {}
         for link in links:
             key = str(link.case_id)
             link_counts[key] = link_counts.get(key, 0) + 1
-        repeat_buckets = {
-            "First case": 0,
-            "Prior warning": 0,
-            "Repeat pattern": 0,
-        }
+        repeat_buckets = {label: 0 for label in _LINKED_PAIR_BUCKETS}
         for case in cases:
-            n = link_counts.get(str(case.id), 0)
-            if n <= 1:
-                repeat_buckets["First case"] += 1
-            elif n <= 3:
-                repeat_buckets["Prior warning"] += 1
-            else:
-                repeat_buckets["Repeat pattern"] += 1
+            repeat_buckets[_linked_pair_bucket(link_counts.get(str(case.id), 0))] += 1
         repeat_offenders = [
             {"label": label, "value": value} for label, value in repeat_buckets.items()
         ]
@@ -8974,9 +8979,8 @@ async def get_analytics_overview(request: Request) -> dict[str, Any]:
         high_priority = sum(1 for c in cases if c.priority in ("HIGH", "URGENT"))
         # "Unassigned" groups orphaned cases; it is a bucket, not a course.
         courses_affected = len([label for label in by_course if label != "Unassigned"])
-        repeat_cases = (
-            repeat_buckets["Prior warning"] + repeat_buckets["Repeat pattern"]
-        )
+        # Cases that link two or more flagged pairs.
+        repeat_cases = total_cases - repeat_buckets[_LINKED_PAIR_BUCKETS[0]]
 
         hotspot = cases_by_course[0] if cases_by_course else None
         hotspot_share = (
@@ -9016,9 +9020,9 @@ async def get_analytics_overview(request: Request) -> dict[str, Any]:
             {
                 "kind": "repeat",
                 "text": (
-                    f"{repeat_cases} case(s) link to prior-warning or repeat-pattern history."
+                    f"{repeat_cases} case(s) link two or more flagged pairs."
                     if repeat_cases
-                    else "No prior-warning or repeat-pattern links in the current dataset."
+                    else "No case links more than one flagged pair yet."
                 ),
             },
         ]
