@@ -15542,21 +15542,11 @@ async def download_report_pdf(job_id: str, request: Request):
 async def download_report_csv(job_id: str, request: Request):
     """Generate and return a CSV of similarity results for a job.
 
-    Checks the reports table for a cached CSV first. If not found, generates
-    a new one, saves to disk, tracks in DB, and serves.
+    The CSV is always built from the live job, then saved to disk and tracked in
+    the DB. It used to be served from that saved copy, but it carries each
+    pair's ``review_status``, so a professor who exported, then recorded
+    decisions, got the old statuses back. Building it is cheap.
     """
-    _require_job_access(job_id, request)
-
-    # Check for cached CSV
-    cached = _resolve_cached_report(job_id, "originality", "csv")
-    if cached:
-        return FileResponse(
-            str(cached),
-            media_type="text/csv",
-            filename=f"integritydesk_report_{job_id}.csv",
-        )
-
-    # Load job data
     job = _require_job_access(job_id, request)
     results = job.get("results", [])
     if not results:
