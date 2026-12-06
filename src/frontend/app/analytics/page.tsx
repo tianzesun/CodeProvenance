@@ -62,7 +62,7 @@ const INSIGHT_ICONS: Record<string, ElementType> = {
 const INSIGHT_LABELS: Record<string, string> = {
   hotspot: 'Hotspot',
   trend: 'Trend',
-  repeat: 'Repeat patterns',
+  repeat: 'Multi-pair cases',
 };
 
 // ─── Helpers ───────────────────────────────────────────────────────────────────
@@ -353,9 +353,11 @@ export default function AnalyticsPage() {
                 tone="blue"
               />
               <StatCard
-                label="Repeat patterns"
+                // Was "Repeat patterns … flagged for department review", but the figure only
+                // counts cases that link 2+ pairs; it knows nothing about earlier cases.
+                label="Multi-pair cases"
                 value={`${repeatPct}%`}
-                detail={`${pluralize(repeats, 'case')} flagged for department review`}
+                detail={`${pluralize(repeats, 'case')} linking two or more flagged pairs`}
                 icon={Repeat}
                 tone="red"
               />
@@ -427,22 +429,23 @@ export default function AnalyticsPage() {
             <div className="space-y-4">
               <SectionLabel
                 icon={ShieldAlert}
-                label="Repeat behaviour & AI suspicion"
-                description="Pattern depth and AI-assisted submission signals over time"
+                label="Case links & monthly activity"
+                description="Flagged pairs linked per case, and cases opened each month"
               />
 
               <div className="grid gap-6 xl:grid-cols-2">
                 <Card>
                   <CardHeader
-                    // "Offender" presumes a finding; the rest of the product says "repeat patterns".
-                    title="Repeat-pattern statistics"
-                    description="Prior-warning and confirmed repeat-pattern distribution."
+                    // Counts the pairs inside each case. It was titled as prior warnings and
+                    // repeat patterns, a history this data does not contain.
+                    title="Flagged pairs per case"
+                    description="How many flagged pairs each case links. Not a record of earlier cases."
                     action={null}
                   />
                   <ChartWithData
                     data={repeatOffenders}
-                    empty="No case-repeat history yet."
-                    tableCaption="Repeat-pattern distribution"
+                    empty="No cases yet."
+                    tableCaption="Flagged pairs per case"
                     columns={[
                       { key: 'label', label: 'Category' },
                       { key: 'value', label: 'Cases' },
@@ -453,15 +456,16 @@ export default function AnalyticsPage() {
 
                 <Card>
                   <CardHeader
-                    title="AI-generated suspicion trend"
-                    // Said "by month", but the data points are keyed by week.
-                    description="Teaching-team review load from AI-assisted submissions, over time."
+                    // Every case opened, grouped by month; it was labelled as AI-assisted
+                    // submissions, which the data does not separate out.
+                    title="Cases opened per month"
+                    description="All cases opened each month, with the high-priority share."
                     action={null}
                   />
                   <ChartWithData
                     data={suspicionTrend}
-                    empty="No suspicion-trend data yet."
-                    tableCaption="AI-assisted submission cases over time"
+                    empty="No cases yet."
+                    tableCaption="Cases opened per month"
                     columns={[
                       { key: 'week', label: 'Period' },
                       { key: 'cases', label: 'Cases' },

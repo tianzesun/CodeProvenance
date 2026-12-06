@@ -57,3 +57,49 @@ def test_decisions_persist_and_drive_the_job_status(monkeypatch, tmp_path) -> No
     assert job["review_status"] == "confirmed"
     on_disk = json.loads(server._job_metadata_path(job_id).read_text())
     assert {r["file_b"]: r.get("review_status") for r in on_disk["results"]} == statuses
+
+
+def test_csv_export_shows_decisions_made_after_an_earlier_download(
+    monkeypatch, tmp_path
+) -> None:
+    # The CSV has a review_status column. It was cached on first download, so a
+    # professor who exported, then confirmed a pair, got the old status again.
+    monkeypatch.setattr(server, "REPORTS_DIR", tmp_path)
+    monkeypatch.setattr(server, "_jobs", {})
+    cached: dict[str, str] = {}
+    monkeypatch.setattr(
+        server,
+        "_persist_report_record",
+        lambda job_id, report_type, fmt, path: cached.__setitem__(fmt, path),
+    )
+    monkeypatch.setattr(
+        server,
+        "_resolve_cached_report",
+        lambda job_id, report_type, fmt: (
+            server.PathLib(cached[fmt]) if fmt in cached else None
+        ),
+    )
+    job_id = str(uuid.uuid4())
+    server._jobs[job_id] = {
+        "id": job_id,
+        "status": "completed",
+        "threshold": 0.5,
+        "owner_user_id": USER["id"],
+        "results": [{"file_a": "a.py", "file_b": "b.py", "score": 0.9}],
+    }
+    server._persist_job(job_id)
+    client = _client(monkeypatch)
+
+    first = client.get(f"/report/{job_id}/download-csv")
+    assert first.status_code == 200, first.text
+    assert "confirmed" not in first.text
+
+    response = client.patch(
+        f"/api/job/{job_id}/review",
+        json={"pair_reviews": {"a.py::b.py": {"status": "confirmed"}}},
+    )
+    assert response.status_code == 200, response.text
+
+    second = client.get(f"/report/{job_id}/download-csv")
+    assert second.status_code == 200, second.text
+    assert "confirmed" in second.text

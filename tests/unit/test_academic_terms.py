@@ -732,3 +732,37 @@ def test_every_term_handler_uses_the_shared_org_lookup() -> None:
             "_request_org_id(request)" in source or "_get_org_term_or_error" in source
         ), f"{handler.__name__} must scope through a shared organization helper"
         assert "current_user.get(" not in source
+
+
+def test_linked_pair_buckets_do_not_claim_a_history() -> None:
+    """The case-link chart counts pairs inside one case, not earlier cases.
+
+    Regression: a case linking two flagged pairs was bucketed as "Prior
+    warning" and four as "Repeat pattern", wording that tells a department a
+    student has a record when nothing looked at their other cases.
+    """
+    import inspect
+
+    from src.backend.api.server import (
+        _LINKED_PAIR_BUCKETS,
+        _empty_analytics_overview,
+        _linked_pair_bucket,
+        get_analytics_overview,
+    )
+
+    assert [_linked_pair_bucket(n) for n in (0, 1, 2, 3, 4, 9)] == [
+        _LINKED_PAIR_BUCKETS[0],
+        _LINKED_PAIR_BUCKETS[0],
+        _LINKED_PAIR_BUCKETS[1],
+        _LINKED_PAIR_BUCKETS[1],
+        _LINKED_PAIR_BUCKETS[2],
+        _LINKED_PAIR_BUCKETS[2],
+    ]
+    texts = [
+        " ".join(_LINKED_PAIR_BUCKETS),
+        inspect.getsource(get_analytics_overview),
+        str(_empty_analytics_overview()["insights"]),
+    ]
+    for text in texts:
+        for claim in ("Prior warning", "Repeat pattern", "prior-warning", "repeat-pattern"):
+            assert claim not in text

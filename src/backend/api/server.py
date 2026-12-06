@@ -2518,13 +2518,39 @@ def _extract_zip(zip_path: PathLib, target_dir: PathLib) -> list[str]:
     return extracted
 
 
-def _is_archive_junk(member_path: PathLib) -> bool:
-    """macOS Finder metadata: ``__MACOSX/`` copies and ``._name`` resource forks.
+#: Folders a student's project carries that are not their work: installed
+#: packages (a virtualenv, ``node_modules``) and version-control internals.
+#: Matched case-insensitively against the folders of an archive member.
+_ARCHIVE_DEPENDENCY_DIRS = frozenset(
+    {
+        "node_modules",
+        "bower_components",
+        "site-packages",
+        "venv",
+        ".venv",
+        "__pycache__",
+        ".git",
+        ".hg",
+        ".svn",
+    }
+)
 
-    They carry code extensions, so they used to become extra binary
-    "submissions" paired against every student.
+
+def _is_archive_junk(member_path: PathLib) -> bool:
+    """macOS Finder metadata, installed dependencies and version-control folders.
+
+    ``__MACOSX/`` copies and ``._name`` resource forks carry code extensions, so
+    they used to become extra binary "submissions" paired against every student.
+    A student who zipped a whole project folder brought a virtualenv or
+    ``node_modules``: thousands of library files that went over the per-upload
+    file limit, rejecting the whole class, or joined that student's submission
+    as code identical to any classmate who did the same.
     """
-    return "__MACOSX" in member_path.parts or member_path.name.startswith("._")
+    if "__MACOSX" in member_path.parts or member_path.name.startswith("._"):
+        return True
+    return any(
+        part.lower() in _ARCHIVE_DEPENDENCY_DIRS for part in member_path.parts[:-1]
+    )
 
 
 def _unique_child_path(root_dir: PathLib, relative_path: PathLib) -> PathLib:
@@ -8103,7 +8129,9 @@ async def _save_starter_files(
         target = _unique_child_path(starter_dir, PathLib(safe_name))
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(content)
-        starter_sources.append(content.decode("utf-8", errors="ignore"))
+        # Decoded like a submission, so a UTF-16 or Windows-1252 starter file
+        # matches the students' copies instead of losing its non-ASCII text.
+        starter_sources.append(_decode_submission(content))
     return starter_sources, None
 
 
@@ -8736,10 +8764,25 @@ def _empty_analytics_overview() -> dict[str, Any]:
             },
             {
                 "kind": "repeat",
-                "text": "No prior-warning or repeat-pattern links in the current dataset.",
+                "text": "No case links more than one flagged pair yet.",
             },
         ],
     }
+
+
+#: How many flagged pairs a case links. These describe one case only; nothing
+#: here looks at a student's earlier cases, so the labels must not suggest a
+#: "prior warning" or "repeat pattern" (they did, for any case with 2+ pairs).
+_LINKED_PAIR_BUCKETS = ("0–1 linked pairs", "2–3 linked pairs", "4+ linked pairs")
+
+
+def _linked_pair_bucket(link_count: int) -> str:
+    """Return the ``_LINKED_PAIR_BUCKETS`` label for a case's linked-pair count."""
+    if link_count <= 1:
+        return _LINKED_PAIR_BUCKETS[0]
+    if link_count <= 3:
+        return _LINKED_PAIR_BUCKETS[1]
+    return _LINKED_PAIR_BUCKETS[2]
 
 
 def _analytics_term_label(value: datetime | None) -> str:
@@ -8903,24 +8946,14 @@ async def get_analytics_overview(request: Request) -> dict[str, Any]:
             )
         ]
 
-        # ── Repeat offender buckets (linked-similarity-result count) ───────
+        # ── Linked pairs per case (the payload keys keep their old names) ──
         link_counts: dict[str, int] = {}
         for link in links:
             key = str(link.case_id)
             link_counts[key] = link_counts.get(key, 0) + 1
-        repeat_buckets = {
-            "First case": 0,
-            "Prior warning": 0,
-            "Repeat pattern": 0,
-        }
+        repeat_buckets = {label: 0 for label in _LINKED_PAIR_BUCKETS}
         for case in cases:
-            n = link_counts.get(str(case.id), 0)
-            if n <= 1:
-                repeat_buckets["First case"] += 1
-            elif n <= 3:
-                repeat_buckets["Prior warning"] += 1
-            else:
-                repeat_buckets["Repeat pattern"] += 1
+            repeat_buckets[_linked_pair_bucket(link_counts.get(str(case.id), 0))] += 1
         repeat_offenders = [
             {"label": label, "value": value} for label, value in repeat_buckets.items()
         ]
@@ -8946,9 +8979,8 @@ async def get_analytics_overview(request: Request) -> dict[str, Any]:
         high_priority = sum(1 for c in cases if c.priority in ("HIGH", "URGENT"))
         # "Unassigned" groups orphaned cases; it is a bucket, not a course.
         courses_affected = len([label for label in by_course if label != "Unassigned"])
-        repeat_cases = (
-            repeat_buckets["Prior warning"] + repeat_buckets["Repeat pattern"]
-        )
+        # Cases that link two or more flagged pairs.
+        repeat_cases = total_cases - repeat_buckets[_LINKED_PAIR_BUCKETS[0]]
 
         hotspot = cases_by_course[0] if cases_by_course else None
         hotspot_share = (
@@ -8988,9 +9020,9 @@ async def get_analytics_overview(request: Request) -> dict[str, Any]:
             {
                 "kind": "repeat",
                 "text": (
-                    f"{repeat_cases} case(s) link to prior-warning or repeat-pattern history."
+                    f"{repeat_cases} case(s) link two or more flagged pairs."
                     if repeat_cases
-                    else "No prior-warning or repeat-pattern links in the current dataset."
+                    else "No case links more than one flagged pair yet."
                 ),
             },
         ]
@@ -15540,21 +15572,11 @@ async def download_report_pdf(job_id: str, request: Request):
 async def download_report_csv(job_id: str, request: Request):
     """Generate and return a CSV of similarity results for a job.
 
-    Checks the reports table for a cached CSV first. If not found, generates
-    a new one, saves to disk, tracks in DB, and serves.
+    The CSV is always built from the live job, then saved to disk and tracked in
+    the DB. It used to be served from that saved copy, but it carries each
+    pair's ``review_status``, so a professor who exported, then recorded
+    decisions, got the old statuses back. Building it is cheap.
     """
-    _require_job_access(job_id, request)
-
-    # Check for cached CSV
-    cached = _resolve_cached_report(job_id, "originality", "csv")
-    if cached:
-        return FileResponse(
-            str(cached),
-            media_type="text/csv",
-            filename=f"integritydesk_report_{job_id}.csv",
-        )
-
-    # Load job data
     job = _require_job_access(job_id, request)
     results = job.get("results", [])
     if not results:
