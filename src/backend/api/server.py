@@ -17443,7 +17443,7 @@ def _build_top_case_row(comparison, student_info: dict, index: int) -> str:
     )
 
     return f"""<tr>
-<td><strong>{file_a}</strong><br>{ia['name']}<br>vs<br><strong>{file_b}</strong><br>{ib['name']}</td>
+<td><strong>{_escape_html(str(file_a))}</strong><br>{_escape_html(str(ia['name']))}<br>vs<br><strong>{_escape_html(str(file_b))}</strong><br>{_escape_html(str(ib['name']))}</td>
 <td style="color:{score_color};font-weight:700;text-align:center">{(score*100):.1f}%</td>
 <td style="font-size:12px">{driver_text}</td>
 <td>{action}</td>
@@ -17522,6 +17522,12 @@ def _generate_committee_report_inner(
     calibration_report = calibration_report or {}
     reproducibility_report = reproducibility_report or {}
     ai_text_trust = ai_text_trust or {}
+    # Course, assignment and file names are user-supplied; escape before
+    # they go into the HTML a professor opens.
+    course_name = _escape_html(str(course_name)) if course_name else course_name
+    assignment_name = (
+        _escape_html(str(assignment_name)) if assignment_name else assignment_name
+    )
     # Scores are NOT normalised to the class (the report used to say they were);
     # give the class median instead so a committee can read a score in context.
     summary = report.get("summary", {}) if isinstance(report, dict) else {}
@@ -17861,6 +17867,9 @@ def _generate_committee_report_inner(
         fb = fb if fb else "unknown"
         ia = student_info.get(str(fa), {"name": str(fa), "id": "N/A"})
         ib = student_info.get(str(fb), {"name": str(fb), "id": "N/A"})
+        ia = {**ia, "name": _escape_html(str(ia["name"]))}
+        ib = {**ib, "name": _escape_html(str(ib["name"]))}
+        fa, fb = _escape_html(str(fa)), _escape_html(str(fb))
         score = float(getattr(c, "score", 0.0) or 0.0)
         badge_class = (
             "sim-high" if score >= 0.9 else "sim-medium" if score >= 0.75 else "sim-low"
@@ -17896,6 +17905,9 @@ def _generate_committee_report_inner(
         fb = fb if fb else "unknown"
         ia = student_info.get(str(fa), {"name": str(fa), "id": "N/A"})
         ib = student_info.get(str(fb), {"name": str(fb), "id": "N/A"})
+        ia = {**ia, "name": _escape_html(str(ia["name"]))}
+        ib = {**ib, "name": _escape_html(str(ib["name"]))}
+        fa, fb = _escape_html(str(fa)), _escape_html(str(fb))
         score = float(getattr(c, "score", 0.0) or 0.0)
         badge_class = (
             "sim-high" if score >= 0.9 else "sim-medium" if score >= 0.75 else "sim-low"
