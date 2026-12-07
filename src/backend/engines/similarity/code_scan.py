@@ -30,19 +30,20 @@ SLASH_COMMENT_LANGUAGES = frozenset(
      "kt", "swift", "scala", "php", "dart", "objc"}  # fmt: skip
 )
 
+# ``[ \t\r]*$``: with Windows line endings ``$`` sits after the ``\r``.
 _PYTHON_HINT = re.compile(
     r"^[ \t]*(?:def[ \t]+\w+[ \t]*\(.*\)[ \t]*(?:->[^:\n]*)?:"
-    r"|class[ \t]+\w+[^\n{;]*:[ \t]*$"
+    r"|class[ \t]+\w+[^\n{;]*:[ \t\r]*$"
     r"|elif\b[^\n]*:"
     r"|if[ \t]+__name__"
-    r"|(?:from[ \t]+[\w.]+[ \t]+)?import[ \t]+[\w., ]+[ \t]*$"
-    r"|(?:if|while|for|else|try|except|with)\b[^\n{;]*:[ \t]*$)",
+    r"|(?:from[ \t]+[\w.]+[ \t]+)?import[ \t]+[\w., ]+[ \t\r]*$"
+    r"|(?:if|while|for|else|try|except|with)\b[^\n{;]*:[ \t\r]*$)",
     re.MULTILINE,
 )
 # ``//`` only counts as a hint when it starts a comment (line start, or after ``;``/``{``/``}``):
 # in ``b // 2`` it is Python's floor-division operator.
 _SLASH_HINT = re.compile(
-    r"(?:^|[;{}])[ \t]*//|/\*|;[ \t]*$|\{[ \t]*$|^[ \t]*#include|\bpublic[ \t]+static\b",
+    r"(?:^|[;{}])[ \t]*//|/\*|;[ \t\r]*$|\{[ \t\r]*$|^[ \t]*#include|\bpublic[ \t]+static\b",
     re.MULTILINE,
 )
 
