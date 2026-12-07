@@ -18,6 +18,19 @@ def test_uppercase_extensions_are_read(tmp_path) -> None:
     assert len(server._read_files_from_dir(tmp_path)) == 2
 
 
+def test_common_cpp_extensions_are_read(tmp_path) -> None:
+    """C++ classes often use .cc/.cxx/.hh; they were silently skipped."""
+    for name in ("one.cc", "two.cxx", "three.hh"):
+        (tmp_path / name).write_text("int main() { return 0; }\n")
+
+    assert sorted(server._read_files_from_dir(tmp_path)) == [
+        "one.cc",
+        "three.hh",
+        "two.cxx",
+    ]
+    assert server._infer_language_from_filename("two.cxx") == "cpp"
+
+
 def test_macos_archive_junk_is_not_extracted(tmp_path) -> None:
     archive = tmp_path / "upload.zip"
     with zipfile.ZipFile(archive, "w") as zf:
