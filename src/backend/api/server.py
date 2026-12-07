@@ -8882,11 +8882,9 @@ async def get_analytics_overview(request: Request) -> dict[str, Any]:
             # Cases carry their own organization_id; intersect with the visible
             # assignment set so a stale or cross-org case cannot leak through.
             # POST /api/cases permits omitting assignment_id, and such a row
-            # has no assignment for the visibility join above: GET /api/cases
-            # lists it organization-wide, so the overview must count it too or
-            # the dashboard undercounts against My Cases. Only NULL-assignment
-            # rows take this branch — a case tied to a course the caller cannot
-            # see stays invisible.
+            # has no assignment for the visibility join above, so it is fetched
+            # organization-wide here and then filtered like GET /api/cases.
+            # A case tied to a course the caller cannot see stays invisible.
             scope = Case.assignment_id.in_([a.id for a in assignments])
             org_id = current_user.get("organization_id") or current_user.get(
                 "tenant_id"
@@ -8896,6 +8894,15 @@ async def get_analytics_overview(request: Request) -> dict[str, Any]:
                     (Case.assignment_id.is_(None)) & (Case.organization_id == org_id)
                 )
             cases = db.query(Case).filter(scope).all()
+            # Then keep only cases the caller may open, as GET /api/cases does;
+            # otherwise colleagues' private cases were counted.
+            access = sharing.access_scope(db, current_user)
+            case_courses = sharing.assignment_course_map(db, cases)
+            cases = [
+                c
+                for c in cases
+                if sharing.case_in_scope(db, c, current_user, access, case_courses)
+            ]
         else:
             assignments, cases = [], []
 

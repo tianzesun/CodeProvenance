@@ -292,3 +292,39 @@ def test_case_sharing_endpoints(world, monkeypatch) -> None:
         colleague.put(f"{case_url}/sharing", json={"workspace": True}).status_code
         == 403
     )
+
+
+def test_analytics_overview_counts_only_cases_the_caller_can_see(
+    world, monkeypatch
+) -> None:
+    """A private case with no assignment stays out of a colleague's totals."""
+    private_case = str(uuid.uuid4())
+    with SessionLocal() as db:
+        db.add(
+            Case(
+                id=private_case,
+                organization_id=world["org"],
+                title="Private unassigned",
+                assignment_id=None,
+                created_by_id=world["owner"],
+            )
+        )
+        db.commit()
+    try:
+        # The colleague sees the course (and so its case), not the private one.
+        _share(world, "course", user_ids=["colleague"])
+        colleague = _client_as(world, "colleague", monkeypatch)
+        assert colleague.get(f"/api/cases/{private_case}").status_code == 404
+
+        seen = colleague.get("/api/analytics/overview")
+        assert seen.status_code == 200, seen.text
+        assert seen.json()["summary"]["total_cases"] == 1
+
+        owner = _client_as(world, "owner", monkeypatch)
+        assert owner.get("/api/analytics/overview").json()["summary"][
+            "total_cases"
+        ] == 2
+    finally:
+        with SessionLocal() as db:
+            db.query(Case).filter(Case.id == private_case).delete()
+            db.commit()
