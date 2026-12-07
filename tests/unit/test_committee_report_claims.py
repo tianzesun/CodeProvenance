@@ -78,3 +78,34 @@ def test_report_describes_the_assignment_type_but_not_unrun_checks(tmp_path) -> 
     assert mode.context in html
     # The mode's preprocessing list describes steps no analysis performs yet.
     assert "Preprocessing:" not in html
+
+
+def test_file_course_and_assignment_names_are_escaped(tmp_path) -> None:
+    from types import SimpleNamespace
+
+    markup = "<i>x</i>"
+    pair = SimpleNamespace(
+        file_a=f"{markup}_a.py",
+        file_b="plain_b.py",
+        score=0.95,
+        features={"winnowing_similarity": 0.9},
+        code_a="print(1)",
+        code_b="print(1)",
+        risk="High",
+    )
+    out = tmp_path / "committee_report.html"
+    server._generate_committee_report_inner(
+        "job-1",
+        f"Course {markup}",
+        f"Assignment {markup}",
+        0.5,
+        {"summary": {}},
+        [pair],
+        {},
+        out,
+    )
+    html = out.read_text(encoding="utf-8")
+
+    # Upload file names and course/assignment names are user-supplied text.
+    assert markup not in html
+    assert "&lt;i&gt;x&lt;/i&gt;" in html

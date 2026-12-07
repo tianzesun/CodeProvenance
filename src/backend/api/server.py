@@ -575,8 +575,11 @@ ALLOWED_EXTENSIONS = {
     ".java",
     ".c",
     ".cpp",
+    ".cc",
+    ".cxx",
     ".h",
     ".hpp",
+    ".hh",
     ".js",
     ".ts",
     ".jsx",
@@ -703,7 +706,9 @@ def _infer_language_from_filename(filename: str) -> str:
         ".c": "c",
         ".cpp": "cpp",
         ".cc": "cpp",
+        ".cxx": "cpp",
         ".hpp": "cpp",
+        ".hh": "cpp",
         ".h": "c",
         ".go": "go",
         ".rs": "rust",
@@ -5040,7 +5045,7 @@ def _read_job_submission_sources(job_id: str, subs: list[Any]) -> dict[str, str]
                 p = job_dir / str(path).lstrip("/")
             if p.is_file():
                 try:
-                    content_parts.append(p.read_text(encoding="utf-8", errors="ignore"))
+                    content_parts.append(_decode_submission(p.read_bytes()))
                 except Exception:
                     logger.warning(f"Failed to read submission source {path}")
             elif p.is_dir():
@@ -8882,11 +8887,9 @@ async def get_analytics_overview(request: Request) -> dict[str, Any]:
             # Cases carry their own organization_id; intersect with the visible
             # assignment set so a stale or cross-org case cannot leak through.
             # POST /api/cases permits omitting assignment_id, and such a row
-            # has no assignment for the visibility join above: GET /api/cases
-            # lists it organization-wide, so the overview must count it too or
-            # the dashboard undercounts against My Cases. Only NULL-assignment
-            # rows take this branch — a case tied to a course the caller cannot
-            # see stays invisible.
+            # has no assignment for the visibility join above, so it is fetched
+            # organization-wide here and then filtered like GET /api/cases.
+            # A case tied to a course the caller cannot see stays invisible.
             scope = Case.assignment_id.in_([a.id for a in assignments])
             org_id = current_user.get("organization_id") or current_user.get(
                 "tenant_id"
@@ -8896,6 +8899,15 @@ async def get_analytics_overview(request: Request) -> dict[str, Any]:
                     (Case.assignment_id.is_(None)) & (Case.organization_id == org_id)
                 )
             cases = db.query(Case).filter(scope).all()
+            # Then keep only cases the caller may open, as GET /api/cases does;
+            # otherwise colleagues' private cases were counted.
+            access = sharing.access_scope(db, current_user)
+            case_courses = sharing.assignment_course_map(db, cases)
+            cases = [
+                c
+                for c in cases
+                if sharing.case_in_scope(db, c, current_user, access, case_courses)
+            ]
         else:
             assignments, cases = [], []
 
@@ -17443,7 +17455,7 @@ def _build_top_case_row(comparison, student_info: dict, index: int) -> str:
     )
 
     return f"""<tr>
-<td><strong>{file_a}</strong><br>{ia['name']}<br>vs<br><strong>{file_b}</strong><br>{ib['name']}</td>
+<td><strong>{_escape_html(str(file_a))}</strong><br>{_escape_html(str(ia['name']))}<br>vs<br><strong>{_escape_html(str(file_b))}</strong><br>{_escape_html(str(ib['name']))}</td>
 <td style="color:{score_color};font-weight:700;text-align:center">{(score*100):.1f}%</td>
 <td style="font-size:12px">{driver_text}</td>
 <td>{action}</td>
@@ -17522,6 +17534,12 @@ def _generate_committee_report_inner(
     calibration_report = calibration_report or {}
     reproducibility_report = reproducibility_report or {}
     ai_text_trust = ai_text_trust or {}
+    # Course, assignment and file names are user-supplied; escape before
+    # they go into the HTML a professor opens.
+    course_name = _escape_html(str(course_name)) if course_name else course_name
+    assignment_name = (
+        _escape_html(str(assignment_name)) if assignment_name else assignment_name
+    )
     # Scores are NOT normalised to the class (the report used to say they were);
     # give the class median instead so a committee can read a score in context.
     summary = report.get("summary", {}) if isinstance(report, dict) else {}
@@ -17861,6 +17879,9 @@ def _generate_committee_report_inner(
         fb = fb if fb else "unknown"
         ia = student_info.get(str(fa), {"name": str(fa), "id": "N/A"})
         ib = student_info.get(str(fb), {"name": str(fb), "id": "N/A"})
+        ia = {**ia, "name": _escape_html(str(ia["name"]))}
+        ib = {**ib, "name": _escape_html(str(ib["name"]))}
+        fa, fb = _escape_html(str(fa)), _escape_html(str(fb))
         score = float(getattr(c, "score", 0.0) or 0.0)
         badge_class = (
             "sim-high" if score >= 0.9 else "sim-medium" if score >= 0.75 else "sim-low"
@@ -17896,6 +17917,9 @@ def _generate_committee_report_inner(
         fb = fb if fb else "unknown"
         ia = student_info.get(str(fa), {"name": str(fa), "id": "N/A"})
         ib = student_info.get(str(fb), {"name": str(fb), "id": "N/A"})
+        ia = {**ia, "name": _escape_html(str(ia["name"]))}
+        ib = {**ib, "name": _escape_html(str(ib["name"]))}
+        fa, fb = _escape_html(str(fa)), _escape_html(str(fb))
         score = float(getattr(c, "score", 0.0) or 0.0)
         badge_class = (
             "sim-high" if score >= 0.9 else "sim-medium" if score >= 0.75 else "sim-low"

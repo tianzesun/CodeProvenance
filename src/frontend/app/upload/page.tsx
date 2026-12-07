@@ -1295,7 +1295,7 @@ export default function UploadPage() {
                 ref={fileInputRef}
                 type="file"
                 multiple
-                accept=".zip,.py,.java,.c,.cpp,.h,.js,.ts,.go,.rs,.rb,.php,.cs,.kt,.swift"
+                accept=".zip,.py,.java,.c,.cpp,.cc,.cxx,.h,.hh,.js,.ts,.go,.rs,.rb,.php,.cs,.kt,.swift"
                 className="hidden"
                 onChange={(e) => { acceptFiles(Array.from(e.target.files || []), 'main'); e.target.value = ''; }}
               />
@@ -1430,7 +1430,7 @@ export default function UploadPage() {
                 ref={starterFileInputRef}
                 type="file"
                 multiple
-                accept=".zip,.py,.java,.c,.cpp,.h,.js,.ts,.go,.rs,.rb,.php,.cs,.kt,.swift"
+                accept=".zip,.py,.java,.c,.cpp,.cc,.cxx,.h,.hh,.js,.ts,.go,.rs,.rb,.php,.cs,.kt,.swift"
                 className="hidden"
                 onChange={(e) => { acceptFiles(Array.from(e.target.files || []), 'starter'); e.target.value = ''; }}
               />
