@@ -257,3 +257,23 @@ def test_byte_order_mark_never_lands_inside_a_joined_submission(tmp_path) -> Non
     submissions = server._read_files_from_dir(tmp_path)
 
     assert "\ufeff" not in submissions["alice.py"]
+
+
+def test_stored_source_fallback_decodes_like_the_upload(monkeypatch, tmp_path) -> None:
+    """Sources read back by storage path keep UTF-16 and Windows-1252 text."""
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(server, "UPLOADS_DIR", tmp_path / "uploads")
+    source = "def solve(values):\n    # café\n    return sorted(values)\n"
+    stored = tmp_path / "stored"
+    stored.mkdir()
+    (stored / "a.py").write_bytes(source.encode("utf-16"))
+    (stored / "b.py").write_bytes(source.encode("cp1252"))
+    subs = [
+        SimpleNamespace(name=name, storage_path=str(stored / name), file_paths=[])
+        for name in ("a.py", "b.py")
+    ]
+
+    sources = server._read_job_submission_sources("job-x", subs)
+
+    assert sources == {"a.py": source, "b.py": source}

@@ -5045,7 +5045,7 @@ def _read_job_submission_sources(job_id: str, subs: list[Any]) -> dict[str, str]
                 p = job_dir / str(path).lstrip("/")
             if p.is_file():
                 try:
-                    content_parts.append(p.read_text(encoding="utf-8", errors="ignore"))
+                    content_parts.append(_decode_submission(p.read_bytes()))
                 except Exception:
                     logger.warning(f"Failed to read submission source {path}")
             elif p.is_dir():
