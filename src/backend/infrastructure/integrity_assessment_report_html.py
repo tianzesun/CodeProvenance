@@ -384,6 +384,10 @@ def _build_plagiarism_classification(
 </div>"""
 
 
+#: Files whose AI signal breakdown is shown (highest AI score first).
+_SIGNAL_BREAKDOWN_FILES = 5
+
+
 def _build_ai_detection(report: IntegrityAssessmentReport) -> str:
     ai = report.ai_detection_summary
     if not ai.get("available"):
@@ -392,9 +396,17 @@ def _build_ai_detection(report: IntegrityAssessmentReport) -> str:
     flag_color = "#dc2626" if ai.get("flagged_count", 0) > 0 else "#16a34a"
 
     signals_html = ""
-    for f in report.files:
-        if not f.ai_signals:
-            continue
+    # Highest-scoring files first, each under its name: the bars used to run
+    # together unlabelled, one set per file.
+    signal_files = sorted(
+        (f for f in report.files if f.ai_signals),
+        key=lambda f: (-f.ai_probability, f.filename),
+    )[:_SIGNAL_BREAKDOWN_FILES]
+    for f in signal_files:
+        signals_html += (
+            '\n      <div style="margin-top:8px;font-size:11px;font-weight:700;'
+            f'color:#475569">{escape(f.filename)}</div>'
+        )
         for signal_name, signal_val in sorted(f.ai_signals.items(), key=lambda x: -x[1]):
             pct = float(signal_val) * 100
             bar_color = "#dc2626" if pct >= 70 else "#ea580c" if pct >= 40 else "#2563eb"
@@ -411,11 +423,15 @@ def _build_ai_detection(report: IntegrityAssessmentReport) -> str:
     for f in report.files:
         prob_pct = f"{f.ai_probability:.1%}"
         prob_color = "#dc2626" if f.ai_probability >= 0.7 else "#ea580c" if f.ai_probability >= 0.4 else "#16a34a"
+        conf_pct = f"{f.ai_confidence:.1%}"
+        if not f.ai_scored:
+            # No score for this file; a 0.0% would read as checked and clean.
+            prob_pct, prob_color, conf_pct = "Not scored", "#64748b", "\u2014"
         file_rows += f"""
       <tr>
         <td style="font-weight:600">{escape(f.filename)}</td>
         <td style="color:{prob_color};font-weight:700">{prob_pct}</td>
-        <td>{f.ai_confidence:.1%}</td>
+        <td>{conf_pct}</td>
       </tr>"""
 
     return f"""

@@ -343,7 +343,17 @@ def _submission_card(entry: dict[str, Any]) -> str:
 
     border = _risk_color(prob)
     card_band = _score_band(prob)
-    if prob >= 0.70:
+    conf_display = _pct(conf)
+    if entry.get("error"):
+        # Not scored: the 0.0 is a placeholder, and printing it as "0% / No AI
+        # patterns detected" told the reader the file was checked and clean.
+        border = "#94a3b8"
+        card_band = {"display": "—", "label": "Not scored"}
+        conf_display = "—"
+        bg = "#f8fafc"
+        badge_bg = "#f1f5f9"
+        badge_fg = "#475569"
+    elif prob >= 0.70:
         bg = "#fef2f2"
         badge_bg = "#fee2e2"
         badge_fg = "#991b1b"
@@ -472,7 +482,7 @@ def _submission_card(entry: dict[str, Any]) -> str:
         "<div style='font-size:10px;font-weight:700;text-transform:uppercase;"
         "letter-spacing:.08em;color:#64748b'>Confidence</div>"
         "<div style='font-size:22px;font-weight:900;color:#0f172a'>"
-        + _pct(conf)
+        + conf_display
         + "</div>"
         "</div>"
         "</div>"

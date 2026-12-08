@@ -404,3 +404,77 @@ class TestAssignmentResolution:
             assert resp.status_code == 403, resp.text
         finally:
             self._cleanup(tag)
+
+    def test_upload_without_code_files_leaves_no_job_row(self, monkeypatch) -> None:
+        """A rejected upload must not leave a "processing" analysis behind.
+
+        With an assignment chosen, the jobs row was written before the files
+        were checked, so an upload with no code files returned 400 but left a
+        row that stayed "processing" forever.
+        """
+        import uuid as uuid_mod
+
+        from fastapi.testclient import TestClient
+
+        from src.backend.config.database import SessionLocal
+        from src.backend.models.database import Job, Tenant
+
+        tag = "no-code-files"
+        org_id, _course_id, assignment_id, user_id = self._seed_org_course_assignment(
+            tag
+        )
+        tenant_id = str(uuid_mod.uuid4())
+        with SessionLocal() as db:
+            db.add(
+                Tenant(
+                    id=tenant_id,
+                    name="AI-Det Tenant no-code",
+                    api_key_hash=f"ai-det-{tenant_id}",
+                )
+            )
+            db.commit()
+        try:
+            monkeypatch.setattr(
+                server,
+                "_authenticate_request",
+                lambda *a, **k: {
+                    "id": user_id,
+                    "role": "professor",
+                    "tenant_id": tenant_id,
+                    "organization_id": org_id,
+                },
+            )
+            monkeypatch.setattr(server, "_finalize_ai_detection_job", lambda *a: None)
+            resp = TestClient(server.app).post(
+                "/api/ai-detect",
+                data={"assignment_id": assignment_id},
+                files=[("files", ("notes.txt", b"not a code file at all", "text/plain"))],
+                cookies=self._cookie_jar(user_id),
+            )
+            assert resp.status_code == 400, resp.text
+            with SessionLocal() as db:
+                left = db.query(Job).filter(Job.tenant_id == tenant_id).count()
+            assert left == 0
+
+            # A valid upload still records the row, linked to its assignment.
+            resp = TestClient(server.app).post(
+                "/api/ai-detect",
+                data={"assignment_id": assignment_id},
+                files=[("files", ("t.py", b"print('long enough text')\n", "text/x-python"))],
+                cookies=self._cookie_jar(user_id),
+            )
+            assert resp.status_code == 200, resp.text
+            server._jobs.pop(resp.json()["job_id"], None)
+            with SessionLocal() as db:
+                rows = db.query(Job).filter(Job.tenant_id == tenant_id).all()
+            assert [str(r.assignment_id) for r in rows] == [assignment_id]
+        finally:
+            with SessionLocal() as db:
+                db.query(Job).filter(Job.tenant_id == tenant_id).delete(
+                    synchronize_session=False
+                )
+                db.query(Tenant).filter(Tenant.id == tenant_id).delete(
+                    synchronize_session=False
+                )
+                db.commit()
+            self._cleanup(tag)

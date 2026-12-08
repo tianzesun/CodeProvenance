@@ -298,3 +298,38 @@ class TestAiEvidenceFpCaveat:
         ]
         assert low, "fixture must contain low-severity AI evidence"
         assert all("human submissions" not in item["detail"] for item in low)
+
+
+class TestUnscoredAiEntry:
+    """A file the AI detector could not score is not reported as 0% AI."""
+
+    def _failed_job(self) -> dict:
+        return {
+            "id": "job-failed",
+            "threshold": 0.5,
+            "results": [],
+            "ai_detection": {
+                "submissions": [
+                    {
+                        "name": "dana.py",
+                        "ai_probability": 0.0,
+                        "confidence": 0.0,
+                        "status": "Not scored",
+                        "indicators": [
+                            "AI analysis failed for this file; it was not scored."
+                        ],
+                        "error": "analysis_failed",
+                    }
+                ]
+            },
+        }
+
+    def test_failed_entry_has_no_ai_probability(self):
+        """The dossier leaves the score empty instead of showing 0%."""
+        student = EvidenceDossierService().build(self._failed_job())["students"][0]
+        assert student["ai_probability"] is None
+        assert student["ai_confidence"] is None
+        ai_item = next(i for i in student["evidence"] if i["type"] == "ai_detection")
+        assert "0%" not in ai_item["title"]
+        assert "not scored" in ai_item["title"].lower()
+        assert ai_item["severity"] == "low"
