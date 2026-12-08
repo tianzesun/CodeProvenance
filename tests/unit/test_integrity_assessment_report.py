@@ -127,3 +127,60 @@ def test_a_check_without_results_still_renders() -> None:
 
     assert report.pair_results == [] and report.engine_scores == []
     assert "Integrity Assessment Report" in page
+
+
+def _ai_job() -> dict:
+    return _job(
+        ai_detection={
+            "enabled": True,
+            "total_files": 3,
+            "flagged_count": 1,
+            "average_score": 0.4,
+            "highest_score": 0.82,
+            "submissions": [
+                {
+                    "name": "a.py",
+                    "ai_probability": 0.82,
+                    "confidence": 0.6,
+                    "signals": {"perplexity": 0.7},
+                },
+                {"name": "b.py", "ai_probability": 0.31, "confidence": 0.5},
+                {
+                    "name": "c.py",
+                    "ai_probability": 0.0,
+                    "confidence": 0.0,
+                    "status": "Not scored",
+                    "error": "analysis_failed",
+                },
+            ],
+        }
+    )
+
+
+def test_per_file_ai_scores_come_from_the_detection_entries() -> None:
+    report, page = _render(_ai_job())
+
+    by_name = {f.filename: f for f in report.files}
+    assert by_name["a.py"].ai_probability == 0.82
+    assert by_name["a.py"].ai_signals == {"perplexity": 0.7}
+    assert by_name["b.py"].ai_probability == 0.31
+    assert "82.0%" in page
+
+
+def test_a_file_the_detector_could_not_score_is_not_printed_as_zero() -> None:
+    report, page = _render(_ai_job())
+
+    by_name = {f.filename: f for f in report.files}
+    assert by_name["c.py"].ai_scored is False
+    assert by_name["a.py"].ai_scored is True
+    ai_table = page[page.index("Per-File AI Detection Scores") :]
+    row = ai_table[ai_table.index(">c.py<") :].split("</tr>")[0]
+    assert "0.0%" not in row
+    assert "Not scored" in row
+
+
+def test_signal_breakdown_names_the_file_it_belongs_to() -> None:
+    _, page = _render(_ai_job())
+
+    breakdown = page[page.index("Signal Breakdown") :]
+    assert breakdown.index(">a.py<") < breakdown.index("Perplexity")

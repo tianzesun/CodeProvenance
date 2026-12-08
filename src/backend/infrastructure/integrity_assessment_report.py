@@ -206,6 +206,9 @@ class FileAnalysis:
     ai_probability: float = 0.0
     ai_confidence: float = 0.0
     ai_signals: dict[str, float] = field(default_factory=dict)
+    #: False when the AI detector produced no score for this file (it failed,
+    #: or the file has no entry), so the 0.0 above is not a result.
+    ai_scored: bool = False
     plagiarism_type: str = "T5"
     plagiarism_type_confidence: float = 0.0
 
@@ -218,6 +221,7 @@ class FileAnalysis:
             "ai_probability": round(self.ai_probability, 4),
             "ai_confidence": round(self.ai_confidence, 4),
             "ai_signals": {k: round(v, 4) for k, v in self.ai_signals.items()},
+            "ai_scored": self.ai_scored,
             "plagiarism_type": self.plagiarism_type,
             "plagiarism_type_name": PLAGIARISM_TYPES.get(self.plagiarism_type, {}).get("name", ""),
             "plagiarism_type_confidence": round(self.plagiarism_type_confidence, 4),
@@ -711,10 +715,16 @@ class IntegrityAssessmentReportGenerator:
         )
         for fname in names:
             fa = FileAnalysis(filename=fname)
-            # Match AI detection by filename
+            # Match AI detection by submission name. Entries are keyed "name";
+            # matching on "filename" found none, so every file read 0.0% AI.
             ai_subs = ai_raw.get("submissions", []) if isinstance(ai_raw, dict) else []
             for ai_entry in ai_subs:
-                if isinstance(ai_entry, dict) and ai_entry.get("filename") == fname:
+                if not isinstance(ai_entry, dict):
+                    continue
+                if (ai_entry.get("name") or ai_entry.get("filename")) != fname:
+                    continue
+                if not ai_entry.get("error"):
+                    fa.ai_scored = True
                     fa.ai_probability = float(ai_entry.get("ai_probability", 0))
                     fa.ai_confidence = float(ai_entry.get("confidence", 0))
                     fa.ai_signals = {
@@ -722,7 +732,7 @@ class IntegrityAssessmentReportGenerator:
                         for k, v in (ai_entry.get("signals") or {}).items()
                         if isinstance(v, (int, float))
                     }
-                    break
+                break
             files.append(fa)
         return files
 
