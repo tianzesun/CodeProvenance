@@ -14612,6 +14612,7 @@ LEARNED_SIGNAL_LABELS = {
     "winnowing": "Chunk hash match",
     "logic_flow": "Logic flow",
     "coverage": "Matched-line coverage",
+    "structural_containment": "Shared program structure",
 }
 
 

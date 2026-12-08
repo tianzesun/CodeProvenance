@@ -55,7 +55,7 @@ if [[ -n "${BASELINE_REPORT:-}" ]]; then
   echo "bar: $BASELINE_REPORT (shipped artifact, measured on this host)"
   GATE_CMD+=(--baseline-report "$BASELINE_REPORT")
 else
-  echo "bar: built-in shipped-artifact constants (2026-10-22)"
+  echo "bar: built-in shipped-artifact constants (2026-12-08)"
 fi
 echo
 if [[ -n "${DRY_RUN:-}" ]]; then

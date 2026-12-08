@@ -57,7 +57,11 @@ def _aligned_chunks(chunks_a: list[Any], chunks_b: list[Any]) -> list[tuple[Any,
 
 
 def _learned_inputs(features: Any, logic_flow: float) -> dict[str, float]:
-    """The feature vector the learned fusion model scores."""
+    """The feature vector the learned fusion model scores.
+
+    Every result payload builds its feature block from this, so the training runner
+    (which reads ``result.features``) and the live scorer always see the same inputs.
+    """
     return {
         "ast": features.ast,
         "fingerprint": features.fingerprint,
@@ -66,6 +70,8 @@ def _learned_inputs(features: Any, logic_flow: float) -> dict[str, float]:
         "winnowing": features.winnowing,
         "logic_flow": logic_flow,
         "coverage": getattr(features, "coverage", 0.0) or 0.0,
+        "structural_containment": getattr(features, "structural_containment", 0.0)
+        or 0.0,
     }
 
 
@@ -655,13 +661,7 @@ class BatchDetectionService:
         ]
 
         feature_payload: dict[str, float] = {
-            "ast": features.ast,
-            "fingerprint": features.fingerprint,
-            "embedding": features.embedding,
-            "ngram": features.ngram,
-            "winnowing": features.winnowing,
-            "logic_flow": logic_flow,
-            "coverage": getattr(features, "coverage", 0.0) or 0.0,
+            **_learned_inputs(features, logic_flow),
             "fused_score": fused.final_score,
             "raw_score": final_score,
         }
@@ -773,13 +773,7 @@ class BatchDetectionService:
                 raw_score, clean_baseline
             )
             feature_payload = {
-                "ast": features.ast,
-                "fingerprint": features.fingerprint,
-                "embedding": features.embedding,
-                "ngram": features.ngram,
-                "winnowing": features.winnowing,
-                "logic_flow": item["logic_flow"],
-                "coverage": getattr(features, "coverage", 0.0) or 0.0,
+                **_learned_inputs(features, item["logic_flow"]),
                 "fused_score": fused_score,
                 "raw_score": raw_score,
                 "clean_baseline": clean_baseline,
@@ -968,6 +962,8 @@ class BatchDetectionService:
             "ngram",
             "winnowing",
             "logic_flow",
+            "coverage",
+            "structural_containment",
         ]
         for key in feature_keys:
             values = [r.get(key, 0) for r in chunk_comparisons if key in r]
@@ -1045,12 +1041,7 @@ class BatchDetectionService:
 
         return {
             "score": final_score,
-            "ast": features.ast,
-            "fingerprint": features.fingerprint,
-            "embedding": features.embedding,
-            "ngram": features.ngram,
-            "winnowing": features.winnowing,
-            "logic_flow": logic_flow,
+            **_learned_inputs(features, logic_flow),
             "contributions": self._contributions(features, logic_flow, fused),
             "matching_blocks": matching_blocks,
             "weight": len(chunk_a.split("\n")),  # Weight by chunk size

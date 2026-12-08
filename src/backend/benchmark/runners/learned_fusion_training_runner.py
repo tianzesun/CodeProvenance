@@ -30,6 +30,8 @@ import importlib.util
 import json
 import logging
 import random
+import re
+import subprocess
 import time
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass, field
@@ -42,6 +44,7 @@ from src.backend.engines.scoring.learned_fusion import (
     ARTIFACT_NAME,
     ARTIFACT_VERSION,
     DEFAULT_FEATURE_NAMES,
+    LEARNED_INPUT_NAMES,
     MODELS_DIR,
 )
 
@@ -54,6 +57,89 @@ SUPPORTED_DATASETS: tuple[str, ...] = (
     "poolc_600k_python",
 )
 MODEL_DESCRIPTION = "LogisticRegression(class_weight=balanced)"
+NON_NEGATIVE_MODEL_DESCRIPTION = "LogisticRegression(class_weight=balanced, coef>=0)"
+
+
+class NonNegativeLogisticRegression:
+    """Logistic regression whose feature weights cannot go below zero.
+
+    Same objective as scikit-learn's ``LogisticRegression(C=1, penalty="l2")``
+    (balanced class weights plus optional sample weights), minimised with the
+    weights bounded at zero and the intercept free. A similarity feature can then
+    only raise a score, never lower it, so a near-copy cannot be pulled down by
+    two correlated features cancelling each other out, and every contribution the
+    results page shows is non-negative.
+    """
+
+    def __init__(self, class_weight: str | None = "balanced", c: float = 1.0) -> None:
+        """Configure the fit (``class_weight`` is ``"balanced"`` or None)."""
+        self.class_weight = class_weight
+        self.c = c
+        self.coef_: Any = None
+        self.intercept_: Any = None
+
+    def fit(
+        self,
+        matrix: Sequence[Sequence[float]],
+        labels: Sequence[int],
+        sample_weight=None,
+    ) -> NonNegativeLogisticRegression:
+        """Fit by L-BFGS-B with every weight bounded at zero."""
+        import numpy as np
+        from scipy.optimize import minimize
+
+        x = np.asarray(matrix, dtype=float)
+        y = np.asarray(labels, dtype=float)
+        weights = (
+            np.ones(len(y))
+            if sample_weight is None
+            else np.asarray(sample_weight, float)
+        )
+        if self.class_weight == "balanced":
+            positives = max(1.0, float(y.sum()))
+            negatives = max(1.0, float(len(y) - y.sum()))
+            weights = weights * np.where(
+                y == 1, len(y) / (2 * positives), len(y) / (2 * negatives)
+            )
+        width = x.shape[1]
+
+        def objective(theta):
+            coef, intercept = theta[:width], theta[width]
+            z = np.clip(x @ coef + intercept, -30.0, 30.0)
+            p = 1.0 / (1.0 + np.exp(-z))
+            loss = -(
+                weights * (y * np.log(p + 1e-12) + (1 - y) * np.log(1 - p + 1e-12))
+            ).sum()
+            residual = weights * (p - y)
+            gradient = np.concatenate(
+                [self.c * (x.T @ residual) + coef, [self.c * residual.sum()]]
+            )
+            return self.c * loss + 0.5 * coef @ coef, gradient
+
+        result = minimize(
+            objective,
+            np.zeros(width + 1),
+            jac=True,
+            method="L-BFGS-B",
+            bounds=[(0.0, None)] * width + [(None, None)],
+        )
+        self.coef_ = np.asarray([result.x[:width]])
+        self.intercept_ = np.asarray([result.x[width]])
+        return self
+
+    def decision_function(self, matrix: Sequence[Sequence[float]]):
+        """Log-odds for each row."""
+        import numpy as np
+
+        return np.asarray(matrix, dtype=float) @ self.coef_[0] + self.intercept_[0]
+
+    def predict_proba(self, matrix: Sequence[Sequence[float]]):
+        """``[[P(innocent), P(copy)], ...]`` like scikit-learn."""
+        import numpy as np
+
+        p = 1.0 / (1.0 + np.exp(-np.clip(self.decision_function(matrix), -30.0, 30.0)))
+        return np.column_stack([1.0 - p, p])
+
 
 #: PoolC holds ~600k pairs; extraction costs seconds per pair, so an unbounded
 #: PoolC run is never useful. Used when the operator gives no explicit cap.
@@ -247,6 +333,9 @@ class LearnedFusionTrainingRunner:
         cache_path: Path | None = None,
         dataset_weighting: str = "proportional",
         prewarm_embeddings: bool = True,
+        feature_names: Sequence[str] | None = None,
+        fold_artifact_dir: Path | None = None,
+        non_negative: bool = False,
     ) -> None:
         """Initialize the training runner.
 
@@ -281,6 +370,14 @@ class LearnedFusionTrainingRunner:
                 time, so a GPU pass runs at two sequences; warming up front at
                 ``EMBEDDING_BATCH_SIZE`` fills it. The cached vectors are the
                 same files the per-pair path reads, so scores are unchanged.
+            feature_names: Inputs the model is fitted on, a subset of
+                ``LEARNED_INPUT_NAMES``; defaults to the shipped feature set.
+            fold_artifact_dir: When set, every cross-validation fold's model is
+                written here as an artifact, with ``folds.json`` mapping each
+                held-out group to its file. Class evaluation uses them to score
+                a training corpus out of fold.
+            non_negative: Keep every feature weight at or above zero
+                (:class:`NonNegativeLogisticRegression`).
         """
         if dataset_weighting not in {"proportional", "equal"}:
             raise ValueError(
@@ -298,7 +395,18 @@ class LearnedFusionTrainingRunner:
         self.cache_path = Path(cache_path) if cache_path else None
         self.dataset_weighting = dataset_weighting
         self.prewarm_embeddings = prewarm_embeddings
-        self.feature_names: list[str] = list(DEFAULT_FEATURE_NAMES)
+        self.feature_names: list[str] = list(feature_names or DEFAULT_FEATURE_NAMES)
+        unknown = [
+            name for name in self.feature_names if name not in LEARNED_INPUT_NAMES
+        ]
+        if unknown or len(set(self.feature_names)) != len(self.feature_names):
+            raise ValueError(
+                f"feature_names must be distinct names from {LEARNED_INPUT_NAMES}, "
+                f"got {self.feature_names}"
+            )
+        self.fold_artifact_dir = Path(fold_artifact_dir) if fold_artifact_dir else None
+        self.non_negative = non_negative
+        self._fold_models: dict[str, tuple[dict[str, float], float]] = {}
 
     def run(
         self,
@@ -364,9 +472,11 @@ class LearnedFusionTrainingRunner:
         )
         pairs_per_dataset = self._count_per_dataset(pairs)
 
+        fold_models = dict(self._fold_models)
         coefficient_weights, intercept = self._fit_final_model(
             rows, labels, sample_weights
         )
+        provenance = self._provenance(pairs, rows)
 
         target_path = (
             Path(artifact_path) if artifact_path else MODELS_DIR / ARTIFACT_NAME
@@ -382,7 +492,21 @@ class LearnedFusionTrainingRunner:
             cv_best,
             cv_mode=cv_mode,
             pairs_per_dataset=pairs_per_dataset,
+            extra_metadata=provenance,
         )
+        if self.fold_artifact_dir is not None:
+            self._write_fold_artifacts(
+                fold_models,
+                datasets,
+                pairs,
+                groups,
+                production_auc,
+                cv_auc,
+                cv_best,
+                cv_mode,
+                pairs_per_dataset,
+                provenance,
+            )
 
         report = LearnedFusionReport(
             generated_at=datetime.now().isoformat(timespec="seconds"),
@@ -876,9 +1000,11 @@ class LearnedFusionTrainingRunner:
                 feature_row = result_by_key.get(
                     self._normalize_pair(*file_names[index]), {}
                 )
+                # Every learned input is stored, not only the fitted ones, so a
+                # cache serves any feature subset.
                 row = {
                     name: float(feature_row.get(name, 0.0) or 0.0)
-                    for name in self.feature_names
+                    for name in LEARNED_INPUT_NAMES
                 }
                 row["raw_score"] = float(feature_row.get("raw_score", 0.0) or 0.0)
                 rows[index] = row
@@ -909,7 +1035,7 @@ class LearnedFusionTrainingRunner:
         server = (
             settings.EMBEDDING_SERVER_URL or settings.EMBEDDING_SERVER_HOST or "local"
         )
-        features = ",".join(sorted(self.feature_names))
+        features = ",".join(sorted(LEARNED_INPUT_NAMES))
         return (
             f"v{FEATURE_CACHE_VERSION}|{settings.EMBEDDING_MODEL}|{server}|{features}"
         )
@@ -1113,6 +1239,10 @@ class LearnedFusionTrainingRunner:
             ) from exc
 
         matrix = [[row[name] for name in self.feature_names] for row in rows]
+        if self.non_negative:
+            return NonNegativeLogisticRegression(class_weight="balanced").fit(
+                matrix, labels, sample_weight=sample_weights
+            )
         classifier = LogisticRegression(
             class_weight="balanced", max_iter=1000, random_state=self.seed
         )
@@ -1160,6 +1290,7 @@ class LearnedFusionTrainingRunner:
         shuffled = list(unique_groups)
         random.Random(self.seed).shuffle(shuffled)
         fold_of = {group: index % folds for index, group in enumerate(shuffled)}
+        self._kfold_assignment = dict(fold_of)
 
         held_out_sets: dict[str, list[int]] = {}
         for index, group in enumerate(groups):
@@ -1184,6 +1315,7 @@ class LearnedFusionTrainingRunner:
         oof_by_index: dict[int, float] = {}
         fold_count = 0
         total = len(held_out_sets)
+        self._fold_models = {}
         for name in sorted(held_out_sets):
             held_out = set(held_out_sets[name])
             if not held_out:
@@ -1209,6 +1341,13 @@ class LearnedFusionTrainingRunner:
                 ]
             )
             classifier = self._fit_logistic(train_rows, train_labels, train_weights)
+            self._fold_models[name] = (
+                {
+                    feature: float(weight)
+                    for feature, weight in zip(self.feature_names, classifier.coef_[0])
+                },
+                float(classifier.intercept_[0]),
+            )
             held_out_indices = sorted(held_out)
             matrix = [
                 [rows[index][feature] for feature in self.feature_names]
@@ -1279,6 +1418,114 @@ class LearnedFusionTrainingRunner:
             )
         return notes
 
+    def _provenance(
+        self, pairs: list[LabeledPair], rows: list[dict[str, float]]
+    ) -> dict[str, Any]:
+        """What a later run needs to rebuild this artifact and check it got the same inputs.
+
+        ``training_rows_sha256`` hashes every pair's cache key with its fitted
+        feature values, so two runs that fit on identical inputs report the same
+        digest, and a mismatch shows the features moved rather than the recipe.
+        """
+        digest = hashlib.sha256()
+        for pair, row in sorted(
+            zip(pairs, rows), key=lambda item: self._cache_key(item[0])
+        ):
+            digest.update(self._cache_key(pair).encode("utf-8"))
+            digest.update(str(pair.label).encode("utf-8"))
+            for name in self.feature_names:
+                digest.update(f"|{row[name]:.10f}".encode())
+            digest.update(b"\n")
+        commit = None
+        try:
+            completed = subprocess.run(
+                ["git", "rev-parse", "HEAD"],
+                capture_output=True,
+                text=True,
+                timeout=10,
+                check=False,
+                cwd=Path(__file__).resolve().parent,
+            )
+            commit = completed.stdout.strip() or None
+        except (OSError, subprocess.SubprocessError):  # pragma: no cover - no git
+            commit = None
+        return {
+            "git_commit": commit,
+            "feature_cache_recipe": self._cache_recipe(),
+            "training_rows_sha256": digest.hexdigest(),
+            "seed": self.seed,
+        }
+
+    @staticmethod
+    def fold_artifact_name(group: str) -> str:
+        """File name for one held-out group's fold model."""
+        safe = re.sub(r"[^A-Za-z0-9._-]+", "_", group.replace("::", "__"))
+        return f"fold_{safe}.json"
+
+    def _write_fold_artifacts(
+        self,
+        fold_models: dict[str, tuple[dict[str, float], float]],
+        datasets: list[str],
+        pairs: list[LabeledPair],
+        groups: list[str],
+        production_auc: float,
+        cv_auc: float,
+        cv_best: dict[str, float],
+        cv_mode: str,
+        pairs_per_dataset: dict[str, int],
+        provenance: dict[str, Any],
+    ) -> None:
+        """Write each fold's model and ``folds.json`` (held-out group -> artifact file).
+
+        Only leave-one-group-out folds map to a single group; a grouped k-fold
+        fold holds several, and every one of them is listed against that fold.
+        """
+        assert self.fold_artifact_dir is not None
+        self.fold_artifact_dir.mkdir(parents=True, exist_ok=True)
+        index: dict[str, str] = {}
+        for fold_name, (coefficients, intercept) in sorted(fold_models.items()):
+            held_out = sorted(
+                {
+                    group
+                    for group in groups
+                    if group == fold_name
+                    or (
+                        fold_name.startswith("fold-")
+                        and self._fold_of_group(group) == fold_name
+                    )
+                }
+            )
+            file_name = self.fold_artifact_name(fold_name)
+            self._write_artifact(
+                self.fold_artifact_dir / file_name,
+                datasets,
+                pairs,
+                coefficients,
+                intercept,
+                production_auc,
+                cv_auc,
+                cv_best,
+                cv_mode=cv_mode,
+                pairs_per_dataset=pairs_per_dataset,
+                extra_metadata={**provenance, "held_out_groups": held_out},
+            )
+            for group in held_out:
+                index[group] = file_name
+        (self.fold_artifact_dir / "folds.json").write_text(
+            json.dumps(index, indent=2, sort_keys=True), encoding="utf-8"
+        )
+        logger.info(
+            "Wrote %s fold artifacts to %s", len(fold_models), self.fold_artifact_dir
+        )
+
+    def _fold_of_group(self, group: str) -> str | None:
+        """The grouped k-fold fold a group was assigned to (same seeded shuffle)."""
+        if not self.cv_folds or self.cv_folds < 2:
+            return None
+        assignment = getattr(self, "_kfold_assignment", {})
+        fold = assignment.get(group)
+        return None if fold is None else f"fold-{fold}"
+
     def _write_artifact(
         self,
         path: Path,
@@ -1291,6 +1538,7 @@ class LearnedFusionTrainingRunner:
         cv_best: dict[str, float],
         cv_mode: str,
         pairs_per_dataset: dict[str, int],
+        extra_metadata: dict[str, Any] | None = None,
     ) -> None:
         """Write the version-1 JSON artifact consumed at scoring time."""
         labels = [pair.label for pair in pairs]
@@ -1311,12 +1559,17 @@ class LearnedFusionTrainingRunner:
                 "cv_auc_roc": round(cv_auc, 4),
                 "cv_mode": cv_mode,
                 "production_fused_auc_roc": round(production_auc, 4),
-                "model": MODEL_DESCRIPTION,
+                "model": (
+                    NON_NEGATIVE_MODEL_DESCRIPTION
+                    if self.non_negative
+                    else MODEL_DESCRIPTION
+                ),
                 "cv_best_f1": round(cv_best["f1"], 4),
                 "cv_best_threshold": round(cv_best["threshold"], 4),
                 "cv_notes": self._cv_notes(cv_mode, datasets),
                 "dataset_weighting": self.dataset_weighting,
                 "feature_count": len(self.feature_names),
+                **(extra_metadata or {}),
             },
         }
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -1419,6 +1672,9 @@ def run_learned_fusion_training(
     cache_path: Path | None = None,
     dataset_weighting: str = "proportional",
     prewarm_embeddings: bool = True,
+    feature_names: Sequence[str] | None = None,
+    fold_artifact_dir: Path | None = None,
+    non_negative: bool = False,
 ) -> LearnedFusionReport:
     """Convenience wrapper used by the CLI."""
     runner = LearnedFusionTrainingRunner(
@@ -1432,5 +1688,8 @@ def run_learned_fusion_training(
         cache_path=cache_path,
         dataset_weighting=dataset_weighting,
         prewarm_embeddings=prewarm_embeddings,
+        feature_names=feature_names,
+        fold_artifact_dir=fold_artifact_dir,
+        non_negative=non_negative,
     )
     return runner.run(enabled_datasets=enabled_datasets, artifact_path=artifact_path)

@@ -155,3 +155,32 @@ def test_student_holdout_scores_each_assignment_as_a_class(tmp_path) -> None:
     assert hw1_set.name == "student/hw1-data-structures"
     assert sorted(hw1_set.files) == ["s1.py", "s2.py", "s3.py", "s4.py"]
     assert hw1_set.labels == {("s1.py", "s2.py"): 1, ("s1.py", "s3.py"): 0}
+
+
+def test_training_classes_map_to_the_runners_group_keys():
+    assert runner.training_group("conplag/12") == "conplag::12"
+    assert runner.training_group("IR-Plag/case-03") == "IR-Plag-Dataset::case-03"
+    assert runner.training_group("kaggle_student_code") is None
+
+
+def test_training_classes_are_scored_by_their_fold_model(tmp_path):
+    (tmp_path / "folds.json").write_text('{"conplag::12": "fold_conplag__12.json"}')
+    candidate = tmp_path / "candidate.json"
+
+    chosen = runner.artifact_for_class("conplag/12", candidate, tmp_path)
+    assert chosen == tmp_path / "fold_conplag__12.json"
+    # Not a training corpus: the candidate (or shipped, when None) scores it.
+    assert (
+        runner.artifact_for_class("kaggle_student_code", candidate, tmp_path)
+        == candidate
+    )
+    assert runner.artifact_for_class("kaggle_student_code", None, None) is None
+
+
+def test_a_training_class_without_a_fold_model_is_an_error(tmp_path):
+    """Falling back to the full model would report an in-sample score as out of fold."""
+    (tmp_path / "folds.json").write_text("{}")
+    import pytest
+
+    with pytest.raises(KeyError):
+        runner.artifact_for_class("conplag/12", None, tmp_path)

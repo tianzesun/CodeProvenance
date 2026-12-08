@@ -64,6 +64,25 @@ invocation is quadratic. Each batch is a separate tool run, and if a batch fails
 the tool is reported unavailable rather than scored from partial output (a
 partial fill would make its AUC depend on which batches happened to succeed).
 
+## Measured results (2026-12-08, promoted 8-feature artifact)
+
+Same harness on the T4 host, after the structural-containment artifact was promoted
+(`reports/engine_evaluation/promoted_20261208/`). ROC-AUC:
+
+| Corpus | `fused` (prod.) | previous artifact (T4) | `fused_rule` | JPlag | Dolos |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| IR-Plag-Dataset | 0.6624 | 0.6184 | 0.6322 | 0.5734 | 0.6702 |
+| conplag | 0.8832 | 0.8134 | 0.6617 | 0.8206 | 0.8378 |
+| kaggle_student_code | 0.8778 | 0.8898 | 0.8773 | 0.8525 | 0.8638 |
+
+**The IR-Plag and conplag `fused` numbers are in-sample** (the artifact was
+trained on those corpora, as the previous one was). The out-of-fold estimate, with
+each problem scored by a model that never saw it and class-shared code removed, is
+conplag 0.868 and IR-Plag 0.643 (`BENCHMARK_WORK.md` § Reproducible baseline). Kaggle
+is out of sample and slightly lower than the previous artifact on this host. These
+numbers are the gate's built-in bar (`SHIPPED_BASELINE`) and the host baseline in
+`reports/engine_evaluation_shipped/`. The October run is kept below.
+
 ## Measured results (2026-10-22)
 
 Full corpora, real tools, one run per corpus (`--tools jplag dolos`,

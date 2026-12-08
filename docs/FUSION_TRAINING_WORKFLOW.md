@@ -241,17 +241,60 @@ If your server stores the datasets elsewhere, replace `"$DATA_ROOT_1"` and
 ## Step 6: Train The Production Learned-Fusion Artifact
 
 Train the scorer that production actually uses. The reference recipe reproduces
-the currently shipped artifact:
+the currently shipped artifact (promoted 2026-12-08):
 
 ```bash
 $PYTHON_BIN -m src.backend.benchmark fusion-train-learned \
   --datasets IR-Plag-Dataset conplag \
+  --features ast fingerprint embedding ngram winnowing logic_flow coverage structural_containment \
+  --non-negative \
+  --cache "$REPORT_ROOT/fusion_training/features.jsonl" \
+  --fold-artifacts "$REPORT_ROOT/learned_fusion/folds" \
+  --artifact "$REPORT_ROOT/learned_fusion/candidate.json" \
   --output "$REPORT_ROOT/learned_fusion"
 ```
 
-Reference result of that recipe (shipped artifact, 2026-08-22): out-of-fold AUC
-`0.8650` vs production rule `0.8090` on 1371 pairs, per dataset IR-Plag
-`0.7021` and conplag `0.7950`.
+The defaults (no `--features`, no `--non-negative`) are the previous seven-feature
+recipe, which is what a control retrain should use.
+
+**Without `--artifact` this overwrites the production artifact in place.** For any
+experiment, pass `--artifact <path>` outside `src/`, and promote a candidate only
+after its gates pass.
+
+Reference result of that recipe (shipped artifact, 2026-12-08): out-of-fold AUC
+`0.8829` on 1371 pairs, per dataset IR-Plag `0.6496` and conplag `0.8755`; the
+artifact's `training_rows_sha256` is `f40040a7…`. Through the full pipeline
+(class evaluation, out of fold) conplag is `0.868` and Kaggle `0.873`.
+
+The previous artifact (2026-08-22, seven features, unconstrained) recorded
+`0.8650`, IR-Plag `0.7021`, conplag `0.7950`. That is reproducible only with the
+feature code of `3a6642b6`: refitting on features extracted there gives its
+coefficients exactly, while later feature code gives IR-Plag `0.5823` and conplag
+`0.8176` for the same recipe. The cause is the October winnowing change
+(`BENCHMARK_WORK.md` § Reproducible baseline).
+
+Options for experiments (all read the same `--cache`, which stores every learned
+input, so changing them never re-extracts):
+
+- `--features ...`: the inputs to fit, a subset of `ast fingerprint embedding
+  ngram winnowing logic_flow coverage structural_containment` (default: the
+  shipped seven).
+- `--non-negative`: keep every weight at or above zero, so more similarity can
+  never lower a score.
+- `--fold-artifacts DIR`: also write one artifact per cross-validation fold plus
+  `folds.json`. `class_evaluation_runner --fold-artifacts DIR` then scores each
+  IR-Plag and ConPlag class with the fold model that never saw it, so those
+  numbers are out of fold instead of in-sample.
+
+Every artifact records `git_commit`, `feature_cache_recipe`, `seed` and
+`training_rows_sha256` (a digest of every fitted row). Two runs with the same
+digest were fitted on identical inputs.
+
+To judge a retrain, compare out of fold with out of fold: train a control with the
+same recipe minus the change, then
+`fusion-gate --report <candidate dir> --baseline-report <control dir>`. Against the
+built-in bar, which is in-sample on IR-Plag and ConPlag, the gate reports those rows
+as NOT COMPARABLE and fails.
 
 **Read the per-dataset numbers, not the combined one.** The combined AUC is
 flattered by the two corpora being separable from each other; the per-dataset

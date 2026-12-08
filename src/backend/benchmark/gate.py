@@ -2,11 +2,12 @@
 
 A retrain is only worth shipping when it does not trade one corpus for another.
 The bar is the currently shipped artifact measured on the same three corpora with
-the same harness (2026-10-22, see ``docs/EXTERNAL_TOOL_COMPARISON.md``)::
+the same harness (engine-eval, 2026-12-08 on the GPU host, after the 8-feature
+artifact was promoted; see ``docs/EXTERNAL_TOOL_COMPARISON.md``)::
 
-    IR-Plag-Dataset     0.6184
-    conplag             0.8134
-    kaggle_student_code 0.8833
+    IR-Plag-Dataset     0.6624
+    conplag             0.8832
+    kaggle_student_code 0.8778
 
 Pooled/combined AUC is deliberately not a criterion: it is flattered by the
 corpora being separable from each other, and an earlier candidate improved the
@@ -14,6 +15,12 @@ pooled number while losing about 0.03 on two of the three corpora.
 
 This module only decides pass/fail from a report; it never fits or edits an
 artifact. Promoting a passing candidate is a separate, explicit copy step.
+
+A training report's per-corpus AUC is out of fold, while an engine-eval of the
+shipped artifact is in-sample on the corpora it was trained on (IR-Plag and
+ConPlag). Those two numbers are not comparable, so such a row is reported as
+NOT COMPARABLE and fails the gate. Judge a retrain against a control retrain's
+training report (same recipe, without the change) instead.
 """
 
 from __future__ import annotations
@@ -26,10 +33,14 @@ from typing import Any
 
 #: Per-dataset AUC of the currently shipped artifact on the same harness.
 SHIPPED_BASELINE: dict[str, float] = {
-    "IR-Plag-Dataset": 0.6184,
-    "conplag": 0.8134,
-    "kaggle_student_code": 0.8833,
+    "IR-Plag-Dataset": 0.6624,
+    "conplag": 0.8832,
+    "kaggle_student_code": 0.8778,
 }
+
+#: Corpora the shipped artifact was trained on, where its own AUC is in-sample.
+#: Read from the artifact's metadata when it loads (see shipped_training_datasets).
+SHIPPED_TRAINING_DATASETS: frozenset[str] = frozenset({"IR-Plag-Dataset", "conplag"})
 
 #: Keys a training report may use for its per-dataset out-of-fold AUC.
 _TRAINING_KEYS = ("per_dataset_auc", "logo_per_dataset")
@@ -45,6 +56,8 @@ class GateRow:
     dataset: str
     baseline: float
     candidate: float | None
+    #: False when one side is out of fold and the other in-sample for this corpus.
+    comparable: bool = True
 
     @property
     def delta(self) -> float | None:
@@ -60,7 +73,7 @@ class GateRow:
         a candidate equal to the shipped artifact does not fail on float noise
         from a re-run.
         """
-        if self.candidate is None:
+        if self.candidate is None or not self.comparable:
             return False
         return round(self.candidate, 4) + tolerance >= self.baseline
 
@@ -78,18 +91,29 @@ class GateResult:
         return [row.dataset for row in self.rows if row.candidate is None]
 
     @property
+    def incomparable(self) -> list[str]:
+        """Corpora where candidate and bar were measured in different ways."""
+        return [
+            row.dataset
+            for row in self.rows
+            if row.candidate is not None and not row.comparable
+        ]
+
+    @property
     def failed(self) -> list[str]:
         """Corpora that are measurably below the shipped artifact."""
         return [
             row.dataset
             for row in self.rows
-            if row.candidate is not None and not row.passed(self.tolerance)
+            if row.candidate is not None
+            and row.comparable
+            and not row.passed(self.tolerance)
         ]
 
     @property
     def passed(self) -> bool:
-        """True only when every corpus was measured and none regressed."""
-        return not self.missing and not self.failed
+        """True only when every corpus was measured like for like and none regressed."""
+        return not self.missing and not self.failed and not self.incomparable
 
     def to_dict(self) -> dict[str, Any]:
         """Return the verdict as JSON-safe data."""
@@ -107,6 +131,7 @@ class GateResult:
                     "delta": None if row.delta is None else round(row.delta, 4),
                     "passed": row.passed(self.tolerance),
                     "missing": row.candidate is None,
+                    "comparable": row.comparable,
                 }
                 for row in self.rows
             ],
@@ -115,7 +140,7 @@ class GateResult:
     def format_table(self) -> str:
         """Render the verdict as a fixed-width table plus a one-line summary."""
         lines = [
-            f"{'dataset':22} {'shipped':>8} {'candidate':>10} {'delta':>8}  result",
+            f"{'dataset':22} {'baseline':>8} {'candidate':>10} {'delta':>8}  result",
             "-" * 62,
         ]
         for row in self.rows:
@@ -124,7 +149,10 @@ class GateResult:
                     f"{row.dataset:22} {row.baseline:>8.4f} {'-':>10} {'-':>8}  MISSING"
                 )
                 continue
-            result = "PASS" if row.passed(self.tolerance) else "FAIL"
+            if not row.comparable:
+                result = "NOT COMPARABLE"
+            else:
+                result = "PASS" if row.passed(self.tolerance) else "FAIL"
             lines.append(
                 f"{row.dataset:22} {row.baseline:>8.4f} {row.candidate:>10.4f} "
                 f"{row.delta:>+8.4f}  {result}"
@@ -145,6 +173,12 @@ class GateResult:
                     f"no measurement for {', '.join(self.missing)} "
                     "(cannot prove it did not regress)"
                 )
+            if self.incomparable:
+                reasons.append(
+                    f"{', '.join(self.incomparable)}: out-of-fold candidate against an "
+                    "in-sample bar; pass --baseline-report with a control retrain's "
+                    "training report"
+                )
             verdict = "GATE: FAIL - " + "; ".join(reasons)
         lines.extend(
             ["", verdict, "Pooled AUC is not a criterion; compare per corpus."]
@@ -156,6 +190,7 @@ def evaluate_gate(
     candidate: Mapping[str, float],
     baselines: Mapping[str, float] | None = None,
     tolerance: float = 0.0,
+    incomparable: Iterable[str] = (),
 ) -> GateResult:
     """Compare per-dataset AUCs against the shipped artifact.
 
@@ -164,11 +199,14 @@ def evaluate_gate(
         baselines: Bar to clear; defaults to :data:`SHIPPED_BASELINE`.
         tolerance: Allowed shortfall per corpus, for a deliberately accepted
             trade-off. ``0`` requires every corpus to be at least level.
+        incomparable: Corpora whose candidate and bar were measured in
+            different ways (see :func:`incomparable_datasets`); they fail.
 
     Returns:
         The verdict, including any corpus the candidate did not measure.
     """
     reference = dict(baselines or SHIPPED_BASELINE)
+    not_comparable = set(incomparable)
     rows = []
     for name, bar in reference.items():
         value = candidate.get(name)
@@ -180,9 +218,72 @@ def evaluate_gate(
                 # or a candidate that reproduces the bar exactly reads as below.
                 baseline=round(float(bar), 4),
                 candidate=None if value is None else float(value),
+                comparable=name not in not_comparable,
             )
         )
     return GateResult(rows=rows, tolerance=float(tolerance))
+
+
+def report_kind(path: Path) -> str | None:
+    """``"training"`` (out-of-fold AUC), ``"engine-eval"`` (scored directly) or None."""
+    try:
+        payload = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+    if any(
+        isinstance(payload.get(key), dict) and payload.get(key)
+        for key in _TRAINING_KEYS
+    ):
+        return "training"
+    if isinstance(payload.get("dataset_name"), str) and isinstance(
+        payload.get("scorers"), list
+    ):
+        return "engine-eval"
+    return None
+
+
+def shipped_training_datasets() -> frozenset[str]:
+    """Corpora the shipped artifact was fitted on, from its metadata when readable."""
+    try:
+        from src.backend.engines.scoring.learned_fusion import ARTIFACT_NAME, MODELS_DIR
+
+        payload = json.loads((MODELS_DIR / ARTIFACT_NAME).read_text(encoding="utf-8"))
+        datasets = payload.get("metadata", {}).get("datasets")
+        if isinstance(datasets, list) and datasets:
+            return frozenset(str(name) for name in datasets)
+    except (OSError, ValueError, TypeError):
+        pass
+    return SHIPPED_TRAINING_DATASETS
+
+
+def incomparable_datasets(
+    candidate_files: Iterable[Path],
+    baseline_files: Iterable[Path],
+    training_datasets: Iterable[str] | None = None,
+) -> set[str]:
+    """Corpora where an out-of-fold number would be judged against an in-sample one.
+
+    The built-in bar (no baseline files) is an engine-eval of the shipped
+    artifact. Only corpora that artifact was trained on are affected; on any
+    other corpus both numbers are out of sample.
+    """
+    candidate_kinds = {report_kind(Path(path)) for path in candidate_files} - {None}
+    baseline_files = list(baseline_files)
+    baseline_kinds = (
+        {report_kind(Path(path)) for path in baseline_files} - {None}
+        if baseline_files
+        else {"engine-eval"}
+    )
+    if not candidate_kinds or candidate_kinds == baseline_kinds:
+        return set()
+    in_sample = (
+        set(training_datasets)
+        if training_datasets is not None
+        else set(shipped_training_datasets())
+    )
+    return in_sample
 
 
 def load_report_scores(path: Path, scorer: str = "fused") -> dict[str, float]:

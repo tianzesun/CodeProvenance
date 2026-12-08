@@ -101,6 +101,20 @@ as its UI.
   `ALLOW_REMOTE_TEST_DB=1`; `pytest.ini` no longer stops at the first failure.
   Setup in the README § Testing & CI.
 
+- **Reproducible baseline + structural containment** (2026-12-08, branch
+  `feat/accuracy-baseline`; `docs/BENCHMARK_WORK.md` § Reproducible baseline):
+  - The shipped similarity model reproduces exactly from its August code. Retrains lose
+    ground because the 4 October winnowing change altered the features.
+  - New tooling: fold artifacts for out-of-fold class evaluation, a like-for-like
+    `fusion-gate`, and a `scoreboard` command with 95% intervals.
+  - New learned input `structural_containment`. A non-negative 8-feature candidate
+    lifts ConPlag AUC 0.815 → 0.868 out of fold (+0.053, CI +0.018 to +0.079), with
+    fewer innocent pairs at both bands.
+  - **Promoted to production on 8 December** by decision. It misses the Kaggle
+    ≥0.875 gate by 0.002 (0.873 vs 0.880), a difference the interval doesn't separate
+    from zero. Rollback: `git checkout <previous commit> --
+    src/backend/engines/similarity/models/learned_fusion_model.json`.
+
 ## Current Active Areas
 
 1. **Student-code holdout (the #1 ceiling-raiser)** — tooling is DONE
