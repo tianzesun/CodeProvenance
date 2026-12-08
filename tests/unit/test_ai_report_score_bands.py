@@ -96,3 +96,25 @@ class TestInterpretationTable:
             "No AI patterns detected",
         ):
             assert label in html
+
+
+class TestUnscoredSubmissionCard:
+    """A file the detector could not score is not printed as a 0% result."""
+
+    def test_failed_file_card_is_not_a_zero_score(self) -> None:
+        job = _job(0.3)
+        job["ai_detection"]["submissions"] = [
+            {
+                "name": "dana.py",
+                "ai_probability": 0.0,
+                "confidence": 0.0,
+                "status": "Not scored",
+                "indicators": ["AI analysis failed for this file; it was not scored."],
+                "error": "analysis_failed",
+            }
+        ]
+        html = build_ai_originality_report_html(job)
+        card = html[html.index("dana.py") :]
+        assert "No AI patterns detected" not in card
+        assert ">0%<" not in card
+        assert "Not scored" in card

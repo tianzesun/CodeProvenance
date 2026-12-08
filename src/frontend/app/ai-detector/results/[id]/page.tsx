@@ -272,6 +272,8 @@ function MetricTile({ label, value }) {
 function SubmissionCard({ entry, expanded, onToggle }) {
   const prob = entry._prob;
   const conf = clamp01(entry.confidence);
+  // A file the detector could not score carries a placeholder 0, which read as "0%" (cleared).
+  const unscored = Boolean(entry.error);
   const tone = riskTone(prob);
   const signals = entry.signals || {};
   const signalLabels = entry.signal_labels || {};
@@ -320,11 +322,11 @@ function SubmissionCard({ entry, expanded, onToggle }) {
             <div className="text-right">
               {/* "Probability" implied a calibrated likelihood; this is a screening score. */}
               <div className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-500 dark:text-slate-400">Assistance Score</div>
-              <div className={`text-2xl font-semibold ${tone.text}`}>{formatPercent(prob)}</div>
+              <div className={`text-2xl font-semibold ${tone.text}`}>{unscored ? '—' : formatPercent(prob)}</div>
             </div>
             <div className="text-right">
               <div className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-500 dark:text-slate-400">Confidence</div>
-              <div className="text-2xl font-semibold text-slate-700 dark:text-white">{formatPercent(conf)}</div>
+              <div className="text-2xl font-semibold text-slate-700 dark:text-white">{unscored ? '—' : formatPercent(conf)}</div>
             </div>
             <button
               type="button"
