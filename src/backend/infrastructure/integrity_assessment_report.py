@@ -134,6 +134,7 @@ ENGINE_LABELS = {
     "embedding": "Semantic meaning",
     "fingerprint": "Token fingerprint",
     "ast": "Structure (AST)",
+    "structural_containment": "Shared program structure",
 }
 
 #: Band edges, matching the product's risk levels (``_risk_level``) and review bands.

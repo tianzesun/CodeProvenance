@@ -7,33 +7,45 @@
     "ngram",
     "winnowing",
     "logic_flow",
-    "coverage"
+    "coverage",
+    "structural_containment"
   ],
   "coefficients": [
-    -2.937011405055441,
-    -2.0419150256310985,
-    -0.1915566272962189,
-    2.1749715949003225,
-    4.75866004972048,
-    1.0765494781973532,
-    2.2389080630949847
+    0.0,
+    0.0,
+    0.1137935301725449,
+    1.047518333660375,
+    0.0,
+    0.9255441407601299,
+    1.6666979020348582,
+    4.632967257560452
   ],
-  "intercept": -2.1680544144376586,
+  "intercept": -4.478051877664262,
   "metadata": {
-    "trained_at": "2026-08-22T15:04:06",
+    "trained_at": "2026-12-08T10:05:42",
     "datasets": [
       "IR-Plag-Dataset",
       "conplag"
     ],
+    "pairs_per_dataset": {
+      "IR-Plag-Dataset": 460,
+      "conplag": 911
+    },
     "pair_count": 1371,
     "positive_pairs": 606,
     "negative_pairs": 765,
-    "logo_auc_roc": 0.865,
-    "production_fused_auc_roc": 0.809,
-    "model": "LogisticRegression(class_weight=balanced)",
-    "logo_best_f1": 0.7803,
-    "logo_best_threshold": 0.48,
-    "logo_notes": "leave-one-case/problem-out across IR-Plag + conplag",
-    "feature_count": 7
+    "cv_auc_roc": 0.8829,
+    "cv_mode": "leave-one-group-out",
+    "production_fused_auc_roc": 0.7812,
+    "model": "LogisticRegression(class_weight=balanced, coef>=0)",
+    "cv_best_f1": 0.7978,
+    "cv_best_threshold": 0.4,
+    "cv_notes": "leave-one-group-out; a fold never splits one group across train and test.",
+    "dataset_weighting": "proportional",
+    "feature_count": 8,
+    "git_commit": "254ef084dec88baa629459fde02059661a8e031c",
+    "feature_cache_recipe": "v1|microsoft/unixcoder-base|local|ast,coverage,embedding,fingerprint,logic_flow,ngram,structural_containment,winnowing",
+    "training_rows_sha256": "f40040a7d03e688b42436625451f32b0cdeaab6e539fea3041beb1f31354923f",
+    "seed": 42
   }
 }

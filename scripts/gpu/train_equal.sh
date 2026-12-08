@@ -50,7 +50,7 @@ echo "folds:    $FOLDS"
 if [[ -n "${BASELINE_REPORT:-}" ]]; then
   echo "bar:      host-measured shipped artifact from $BASELINE_REPORT"
 else
-  echo "bar:      built-in shipped-artifact constants (2026-10-22)"
+  echo "bar:      built-in shipped-artifact constants (2026-12-08)"
 fi
 echo
 

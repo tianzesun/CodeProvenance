@@ -29,6 +29,12 @@ annotated pairs are labelled). An institution's labelled holdout
 (``--student-holdout``, the layout in ``docs/STUDENT_DATA_REQUEST_PACK.md``)
 is read the same way, one class per assignment folder. Output goes to
 ``reports/class_evaluation/``.
+
+The shipped artifact was trained on IR-Plag and ConPlag, so its numbers there are
+in-sample. ``--fold-artifacts`` (written by ``fusion-train-learned --fold-artifacts``)
+scores each of those classes with the fold model that never saw it, and
+``--artifact`` scores with a candidate instead of the shipped model. Each class
+records the model that scored it.
 """
 
 from __future__ import annotations
@@ -73,6 +79,37 @@ class ClassResult:
     common_code_lines: int
     auc: float | None
     at_threshold: dict[str, dict[str, float]] = field(default_factory=dict)
+    #: Artifact file that scored the class ("shipped" for the production model).
+    scored_with: str = "shipped"
+
+
+#: Class-name prefix -> the training runner's dataset name, for fold lookup.
+_TRAINING_DATASET = {"conplag": "conplag", "IR-Plag": "IR-Plag-Dataset"}
+
+
+def training_group(class_name: str) -> str | None:
+    """The training runner's group key for a class (``conplag/12`` -> ``conplag::12``)."""
+    prefix, _, rest = class_name.partition("/")
+    dataset = _TRAINING_DATASET.get(prefix)
+    return f"{dataset}::{rest}" if dataset and rest else None
+
+
+def artifact_for_class(
+    class_name: str, artifact: Path | None, fold_artifacts: Path | None
+) -> Path | None:
+    """The artifact that should score a class: its fold model, else ``artifact``.
+
+    ``None`` means the shipped model. A training-corpus class missing from
+    ``folds.json`` is an error, not a silent in-sample score.
+    """
+    if fold_artifacts is not None:
+        index = json.loads((fold_artifacts / "folds.json").read_text())
+        group = training_group(class_name)
+        if group is not None:
+            if group not in index:
+                raise KeyError(f"{class_name}: no fold artifact for group {group}")
+            return fold_artifacts / index[group]
+    return artifact
 
 
 def _pair(a: str, b: str) -> tuple[str, str]:
@@ -246,21 +283,29 @@ def labelled_pair_rows(
 
 
 def score_class(
-    class_set: ClassSet, max_workers: int | None = None
+    class_set: ClassSet, max_workers: int | None = None, artifact: Path | None = None
 ) -> tuple[dict, int, dict]:
     """Score every pair in a class the way a Plagiarism Checker job does.
 
     Returns the pair scores, the class-shared lines removed, and each labelled
-    pair's features, contributions and review hold.
+    pair's features, contributions and review hold. ``artifact`` replaces the
+    shipped learned model; it must load, so a broken candidate cannot quietly
+    fall back to rule fusion.
     """
     from src.backend.application.services.batch_detection_service import (
         MIN_EVIDENCE_TOKENS,
         BatchDetectionService,
     )
+    from src.backend.engines.scoring.learned_fusion import LearnedFusionScorer
 
     service = BatchDetectionService(
         infer_common_code=True, min_evidence_tokens=MIN_EVIDENCE_TOKENS
     )
+    if artifact is not None:
+        scorer = LearnedFusionScorer(artifact)
+        if not scorer.available:
+            raise ValueError(f"learned artifact did not load: {artifact}")
+        service.learned_scorer = scorer
     results = service.compare_all_pairs(class_set.files, max_workers=max_workers)
     common = getattr(service.starter_remover, "inferred_common_lines", 0) or 0
     scores = {_pair(r.file_a, r.file_b): float(r.score) for r in results}
@@ -282,6 +327,8 @@ def run_class_evaluation(
     root: Path = DATASET_ROOT,
     max_workers: int | None = None,
     student_holdout: Path | None = None,
+    artifact: Path | None = None,
+    fold_artifacts: Path | None = None,
 ) -> dict:
     """Run the evaluation and write JSON + Markdown reports; returns the report."""
     started = time.time()
@@ -291,13 +338,20 @@ def run_class_evaluation(
     if student_holdout is not None:
         class_sets.extend(load_student_holdout(student_holdout))
     for class_set in class_sets:
-        scores, common, details = score_class(class_set, max_workers=max_workers)
-        classes.append(evaluate_class(class_set, scores, common))
+        class_artifact = artifact_for_class(class_set.name, artifact, fold_artifacts)
+        scores, common, details = score_class(
+            class_set, max_workers=max_workers, artifact=class_artifact
+        )
+        result = evaluate_class(class_set, scores, common)
+        result.scored_with = str(class_artifact) if class_artifact else "shipped"
+        classes.append(result)
         pair_rows.extend(labelled_pair_rows(class_set, scores, details))
         logger.info("Scored %s (%d pairs)", class_set.name, len(scores))
     report = {
         "run_id": f"CLASS_EVAL_{datetime.now():%Y%m%d_%H%M%S}",
         "runtime_seconds": round(time.time() - started, 1),
+        "artifact": str(artifact) if artifact else "shipped",
+        "fold_artifacts": str(fold_artifacts) if fold_artifacts else None,
         "classes": [asdict(c) for c in classes],
     }
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -315,6 +369,15 @@ def render_markdown(report: dict) -> str:
         "# Class-level evaluation",
         "",
         f"- Run: `{report['run_id']}` ({report['runtime_seconds']}s)",
+        (
+            f"- Model: `{report.get('artifact', 'shipped')}`"
+            + (
+                f"; training-corpus classes scored out of fold from "
+                f"`{report['fold_artifacts']}`"
+                if report.get("fold_artifacts")
+                else ""
+            )
+        ),
         "- Every pair in each class scored through the production path.",
         (
             f"- Bands are the default review policy's: review from {review}, "
@@ -355,9 +418,26 @@ if __name__ == "__main__":  # pragma: no cover - operator command
         type=Path,
         help="labelled holdout folder (docs/STUDENT_DATA_REQUEST_PACK.md, Part 2)",
     )
+    parser.add_argument(
+        "--artifact",
+        type=Path,
+        help="learned-fusion artifact to score with instead of shipped",
+    )
+    parser.add_argument(
+        "--fold-artifacts",
+        type=Path,
+        help="fold models from fusion-train-learned --fold-artifacts (out-of-fold scoring)",
+    )
+    parser.add_argument("--output", type=Path, default=Path("reports/class_evaluation"))
     args = parser.parse_args()
     # With only a holdout given, score just the holdout; otherwise every corpus.
     datasets = args.datasets or ([] if args.student_holdout else sorted(LOADERS))
     logging.basicConfig(level=logging.INFO)
-    report = run_class_evaluation(tuple(datasets), student_holdout=args.student_holdout)
+    report = run_class_evaluation(
+        tuple(datasets),
+        output_dir=args.output,
+        student_holdout=args.student_holdout,
+        artifact=args.artifact,
+        fold_artifacts=args.fold_artifacts,
+    )
     print(render_markdown(report))

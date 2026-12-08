@@ -272,6 +272,11 @@ const ENGINE_META = {
     what: 'Share of lines that sit inside matched blocks, in whichever file is more covered.',
     why: 'Most of one file can be found in the other.',
   },
+  structural_containment: {
+    name: 'Shared program structure',
+    what: 'How much of the smaller file’s syntax structure appears in the other, ignoring names, values and comments.',
+    why: 'The same program structure appears in both files, even where names or formatting were changed.',
+  },
 };
 
 function normalizeKeyword(key) {

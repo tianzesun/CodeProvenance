@@ -116,3 +116,119 @@ Findings:
   on the student holdout.
 - ConPlag and Kaggle are both in the learned-fusion training set, so their labelled-pair metrics
   are in-sample; the per-class share of pairs flagged is mostly over unlabelled pairs.
+
+## Reproducible baseline and structural containment (8 December 2026)
+
+Branch `feat/accuracy-baseline`. Plan items 0.1–0.3 and 1.1. Bands and thresholds are unchanged.
+**The non-negative 8-feature candidate below was promoted to the production artifact on 8 December
+2026**, by decision, despite missing the Kaggle gate by 0.002 (see Gate status).
+
+### 0.1 The shipped model is reproducible; today's feature code is not the August code
+
+- Features re-extracted with the code that trained the shipped artifact (`3a6642b6`, in a
+  worktree) and refitted with the shipped recipe give **the shipped coefficients exactly**
+  (largest difference 0.0) and its recorded out-of-fold AUC (0.8650; IR-Plag 0.7021, ConPlag
+  0.7950). The recipe is sound.
+- The same recipe on today's feature code gives IR-Plag **0.5823** and ConPlag **0.8176** out of
+  fold. Out-of-sample Kaggle at model level falls from 0.870 (shipped) to 0.823. The cause is
+  feature drift, mainly `winnowing`: 1,329 of 1,371 training pairs changed value, and its AUC on
+  them fell 0.838 → 0.788.
+- The 4 October refactor (`2bd80776`) changed winnowing in two ways. Measured on the same pairs
+  (univariate AUC, then a refit with the shipped recipe):
+
+| Winnowing variant | IR-Plag | ConPlag | Kaggle | Refit OOF IR-Plag / ConPlag, Kaggle |
+| --- | ---: | ---: | ---: | --- |
+| Today | 0.608 | 0.760 | 0.886 | 0.582 / 0.818, 0.823 |
+| Today without the 30% control-flow blend | 0.607 | 0.823 | 0.880 | 0.597 / 0.833, 0.856 |
+| August tokeniser, no blend | 0.718 | 0.817 | 0.757 | 0.683 / 0.841, 0.757 |
+
+  The control-flow blend (innocent solutions to one problem share control flow) costs ConPlag
+  discrimination for nothing. The new tokeniser (comments dropped, CamelCase names normalised)
+  is much better on Python and worse on Java. Removing the blend is the better winnowing, but it
+  changes the shipped model's inputs, so it was not changed here. The candidate below gives
+  winnowing zero weight either way.
+- Training features are extracted from raw pairs, while production removes class-shared code
+  first. At model level, on raw pairs, Kaggle reads 0.823 for the refit; through the full
+  pipeline it is 0.881, level with shipped. Judge retrains with the class evaluation, not with
+  model-level numbers on raw pairs.
+
+### 0.2 Out-of-fold evaluation and a like-for-like gate
+
+- `fusion-train-learned --fold-artifacts DIR` writes one model per held-out problem/case, and
+  `class_evaluation_runner --fold-artifacts DIR --artifact <full model>` scores IR-Plag and
+  ConPlag classes with the fold that never saw them (Kaggle with the full model). Each class
+  records the model that scored it.
+- `fusion-gate` now reports an out-of-fold candidate against the in-sample shipped bar as
+  NOT COMPARABLE (it used to fail any retrain for the wrong reason). Use
+  `--baseline-report <control retrain>`.
+- Artifacts record `git_commit`, `feature_cache_recipe`, `seed` and `training_rows_sha256`.
+
+### 0.3 Scoreboard
+
+`python -m src.backend.benchmark scoreboard --class-eval <run> [--baseline <run>] --human-fp
+src/backend/engines/ai/human_fp_baseline.json` prints one table with 95% intervals (bootstrap by
+class; by pair, marked, for one-class Kaggle, which is too narrow) and paired differences. What
+it shows on numbers already published:
+
+- ConPlag AUC 0.815 has a 95% interval of 0.762–0.875, so the gap to Dolos (0.838) is noise.
+- The published 2.9% AI false-flag rate on student code is 5 of 174 files: 1.2–6.5%.
+- "0 of 7 IR-Plag originals flagged" is consistent with anything up to 35%.
+
+### 1.1 Structural containment
+
+New learned input `structural_containment` (`engines/similarity/structural_containment.py`):
+tree-sitter named-node types, comments dropped, winnowed 12-grams, share of the smaller file's
+fingerprints found in the other. It ignores names, literals and layout, so it survives the
+token-level rewrites that defeated lexical containment (rejected in November). Languages without
+a parser use the normalised lexical tokens instead of 0.0.
+
+Full pipeline (class-shared code removed, post-model rules), all runs on today's code, same host.
+IR-Plag and ConPlag are out of fold for the retrains and in-sample for shipped:
+
+| Run | Model | ConPlag AUC | Recall / innocent ≥0.35 | Recall / innocent ≥0.65 | Kaggle AUC | Kaggle shown ≥0.35 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| `CLASS_EVAL_20261208_112544` | shipped | 0.815 | 62.9% / 16.2% | 44.6% / 2.3% | 0.880 | 6.6% |
+| `CLASS_EVAL_20261208_112532` | control, 7 features | 0.818 | 57.0% / 10.6% | 39.0% / 0.6% | 0.881 | 5.3% |
+| `CLASS_EVAL_20261208_112513` | + structural | 0.873 | 66.1% / 9.5% | 41.8% / 0.9% | 0.866 | 5.3% |
+| `CLASS_EVAL_20261208_113622` | + structural, weights ≥ 0 | **0.868** | **63.7% / 11.1%** | **43.8% / 1.5%** | 0.873 | 4.9% |
+
+Non-negative candidate against shipped (paired, 95%): ConPlag AUC **+0.053 (+0.018 to
++0.079)**; innocent pairs at the review band −5.2 pts (−8.5 to −2.3) at unchanged recall
+(+0.8 pts, −4.9 to +6.4); the professor sees 5.6% of ConPlag pairs at review instead of 9.3%.
+Kaggle AUC −0.008 (−0.020 to +0.003, by pair, so too narrow). Against the control retrain (like
+for like): ConPlag +0.050 (+0.013 to +0.077), recall at the review band +6.8 pts.
+
+- Unconstrained, the fit gives winnowing −0.10 and loses Kaggle significantly (−0.015, −0.025 to
+  −0.005). Bounding every weight at zero (`--non-negative`) keeps most of the Java gain and
+  Kaggle level within noise. Its weights: structural 4.63, coverage 1.67, ngram 1.05,
+  logic_flow 0.93, embedding 0.11, the rest 0.
+- Of the 27 Kaggle labelled pairs that change band, the two copies that leave the review band
+  are two-line `add(a, b)` functions. Shipped showed them only because the short-file hold caps
+  them at 0.5; the candidate scores them 0.12. Pairs the 10 November audit found to be renamed
+  copies labelled innocent (`submission36`/`37`/`39`) move up.
+- **Gate status:** ConPlag ≥ 0.85 out of fold — pass (0.868). Innocent at the high band ≤ 2.5% —
+  pass (1.5%). IR-Plag not lower — pass (0.643 vs 0.625 shipped). Kaggle ≥ 0.875 — **fail by
+  0.002** (0.873), a difference from shipped that the interval does not separate from zero.
+  Promoted on 8 December by decision: the ConPlag gain is large and its interval excludes zero,
+  while the Kaggle loss is within noise and comes from two-line pairs. The score scale changed
+  (IR-Plag classes, hello-world sized, go from 97% of pairs at review to 50%), so the README's
+  figures were re-measured: they now quote the out-of-fold ConPlag numbers above, not the
+  in-sample engine-eval AUC the previous artifact was quoted at.
+
+Reproduce (GPU host):
+
+```bash
+B=reports/fusion_training/baseline_20261208
+python -m src.backend.benchmark fusion-train-learned --datasets IR-Plag-Dataset conplag \
+  --cache $B/features.jsonl --output $B/nonneg8 --artifact $B/nonneg8.json \
+  --fold-artifacts $B/folds_nonneg8 --non-negative \
+  --features ast fingerprint embedding ngram winnowing logic_flow coverage structural_containment
+python -m src.backend.benchmark.runners.class_evaluation_runner \
+  --datasets kaggle_student_code IR-Plag-Dataset conplag --output reports/class_evaluation/nonneg8 \
+  --artifact $B/nonneg8.json --fold-artifacts $B/folds_nonneg8
+python -m src.backend.benchmark scoreboard --class-eval reports/class_evaluation/nonneg8 \
+  --baseline <shipped run>
+```
+
+The control is the same training command without `--non-negative` and with the default
+features. The August comparison needs a worktree at `3a6642b6` with the corpora linked in.

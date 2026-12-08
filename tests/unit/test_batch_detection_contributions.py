@@ -61,3 +61,24 @@ def test_results_fall_back_to_rule_based_contributions(tmp_path: Path) -> None:
     (result,) = service.compare_all_pairs({"a.py": CODE_A, "b.py": CODE_B})
 
     assert "winnowing" not in result.contributions
+
+
+def test_results_carry_structural_containment(tmp_path: Path) -> None:
+    """The training runner reads ``result.features``, so the new input must be there."""
+    service = BatchDetectionService()
+    service.learned_scorer = _scorer(tmp_path)
+
+    (result,) = service.compare_all_pairs({"a.py": CODE_A, "b.py": CODE_B})
+
+    # CODE_B renames every identifier, which structure ignores.
+    assert result.features["structural_containment"] == 1.0
+
+
+def test_unparsed_languages_fall_back_to_lexical_structure(tmp_path: Path) -> None:
+    """No parser must not read as "no shared structure" (0.0)."""
+    service = BatchDetectionService()
+    service.learned_scorer = _scorer(tmp_path)
+
+    (result,) = service.compare_all_pairs({"a.kt": CODE_A, "b.kt": CODE_B})
+
+    assert result.features["structural_containment"] > 0.5

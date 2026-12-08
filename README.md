@@ -17,14 +17,15 @@ deployment.
 ## 🎯 Why IntegrityDesk?
 
 Traditional tools such as MOSS and JPlag apply one algorithm and return one number.
-IntegrityDesk scores each pair with a **learned model over seven similarity signals**,
+IntegrityDesk scores each pair with a **learned model over eight similarity signals**,
 shows which of them raised that pair's score, adds an **8-signal AI detector**, and turns
 flags into cases with a per-student evidence dossier and viva questions.
 
-On ConPlag (911 human-annotated contest pairs) it ranks pairs on par with JPlag and
-Dolos (AUC 0.813 vs 0.821 / 0.838), and 2.3% of innocent pairs reach its high band. Like
-those tools, it misses copies rewritten inside a student's own scaffolding. Measurements
-and caveats: `docs/BENCHMARK_WORK.md`.
+On ConPlag (911 human-annotated contest pairs), with each contest problem scored by a
+model that never saw it, it reaches AUC 0.868 (95% interval 0.829–0.911; JPlag 0.821 and
+Dolos 0.838 on the same pairs), and 1.5% of innocent pairs reach its high band. Like those
+tools, it still misses many copies rewritten inside a student's own scaffolding.
+Measurements and caveats: `docs/BENCHMARK_WORK.md`.
 
 ### ✨ What was added recently
 
@@ -45,7 +46,7 @@ and caveats: `docs/BENCHMARK_WORK.md`.
 
 | Feature | MOSS | JPlag | IntegrityDesk |
 |---------|------|-------|----------------|
-| Engines | 1 (Winnowing) | 1–3 | 7 signals combined by a learned model (see below) |
+| Engines | 1 (Winnowing) | 1–3 | 8 signals combined by a learned model (see below) |
 | Weight learning | Manual | Manual | Learned fusion model; Optuna tuner for benchmark runs |
 | Threshold optimization | Fixed | Fixed | PR-curve / F1 analysis in benchmarks; product bands fixed until a student holdout exists |
 | Risk levels | ❌ | ❌ | ✅ (CRITICAL / HIGH / MEDIUM / LOW) |
@@ -63,18 +64,20 @@ and caveats: `docs/BENCHMARK_WORK.md`.
 
 ### 1. Multi-Engine Similarity Detection
 
-The production score is a logistic model over seven signals
-(`src/backend/engines/similarity/models/learned_fusion_model.json`), listed by their weight:
+The production score is a logistic model over eight signals
+(`src/backend/engines/similarity/models/learned_fusion_model.json`), listed by their weight.
+Every weight was fitted at or above zero, so no signal can lower a score:
 
 | Signal | Method | Role in the score |
 |--------|--------|-------------------|
-| **Chunk hash match** (winnowing) | Adaptive k-gram fingerprinting | Strongest: shared copied passages |
+| **Shared program structure** (structural containment) | Syntax-tree k-grams with names, values and comments ignored; share of the smaller file found in the other | Strongest: the same program shape, even after renaming or inside a template |
 | **Matched-line coverage** | Share of lines inside matched blocks | Raises the score |
 | **Token n-gram match** | Consecutive token runs | Raises the score |
 | **Logic flow** | Order and shape of control flow | Raises the score |
 | **Semantic meaning** (embedding) | UniXcoder, CPU or GPU | Little effect |
-| **Token fingerprint** | Token-sequence overlap | Offset: moves in lockstep with chunk hash match |
-| **Structure** (AST) | Tree paths, subtree hashes | Offset: about as high for independent solutions as for copies |
+| **Chunk hash match** (winnowing) | Adaptive k-gram fingerprinting | Zero weight: adds nothing once the signals above are known |
+| **Token fingerprint** | Token-sequence overlap | Zero weight |
+| **Structure** (AST) | Tree paths, subtree hashes | Zero weight |
 
 A near-exact match from the rule-based fusion (which also uses graph, string tiling,
 TF-IDF and static-rule signals) sets the score to 1.0, and a structure-agreement floor

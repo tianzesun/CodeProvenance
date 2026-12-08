@@ -472,12 +472,38 @@ class TestFeatureCache:
             "legacy": {"ast": 3.0},
         }
 
-    def test_recipe_changes_with_the_feature_set(self, tmp_path):
-        """Adding a feature changes the recipe, so old rows are not reused."""
-        runner = LearnedFusionTrainingRunner(output_dir=tmp_path)
-        before = runner._cache_recipe()
-        runner.feature_names = runner.feature_names + ["extra"]
-        assert runner._cache_recipe() != before
+    def test_recipe_follows_the_stored_inputs_not_the_fitted_subset(
+        self, tmp_path, monkeypatch
+    ):
+        """Rows store every learned input, so fitting fewer features reuses them.
+
+        Adding an input to ``LEARNED_INPUT_NAMES`` changes what a row holds, so
+        it changes the recipe and old rows are not reused.
+        """
+        from src.backend.benchmark.runners import (
+            learned_fusion_training_runner as module,
+        )
+
+        full = LearnedFusionTrainingRunner(output_dir=tmp_path)
+        subset = LearnedFusionTrainingRunner(
+            output_dir=tmp_path, feature_names=["ast", "winnowing"]
+        )
+        assert full._cache_recipe() == subset._cache_recipe()
+
+        before = full._cache_recipe()
+        monkeypatch.setattr(
+            module, "LEARNED_INPUT_NAMES", (*module.LEARNED_INPUT_NAMES, "extra")
+        )
+        assert full._cache_recipe() != before
+
+    def test_unknown_or_repeated_feature_names_are_refused(self, tmp_path):
+        """A typo must not train a model on a column of zeros."""
+        with pytest.raises(ValueError):
+            LearnedFusionTrainingRunner(output_dir=tmp_path, feature_names=["astt"])
+        with pytest.raises(ValueError):
+            LearnedFusionTrainingRunner(
+                output_dir=tmp_path, feature_names=["ast", "ast"]
+            )
 
     def test_verify_flags_a_stale_row(self, tmp_path, monkeypatch):
         """Live extraction disagreeing with the cache marks it stale."""
@@ -772,3 +798,141 @@ class TestWrapperForwardsDatasetRoots:
         run_learned_fusion_training(output_dir=tmp_path / "out")
 
         assert captured["dataset_roots"] is None
+
+
+class TestFoldArtifactsAndProvenance:
+    """Fold models let class evaluation score training corpora out of fold."""
+
+    def _pairs(self):
+        pairs = []
+        for problem in ("1", "2", "3"):
+            for index in range(4):
+                pairs.append(
+                    LabeledPair(
+                        f"{problem}-{index}",
+                        f"a{problem}{index}",
+                        f"b{problem}{index}",
+                        index % 2,
+                        "java",
+                        {"dataset": "conplag", "problem": problem},
+                    )
+                )
+        return pairs
+
+    def _rows(self, pairs):
+        from src.backend.engines.scoring.learned_fusion import LEARNED_INPUT_NAMES
+
+        rows = []
+        for index, pair in enumerate(pairs):
+            base = 0.8 if pair.label else 0.2
+            row = {name: base + 0.01 * (index % 3) for name in LEARNED_INPUT_NAMES}
+            row["raw_score"] = base
+            rows.append(row)
+        return rows
+
+    def _run(self, tmp_path, monkeypatch, **kwargs):
+        runner = LearnedFusionTrainingRunner(output_dir=tmp_path / "out", **kwargs)
+        pairs = self._pairs()
+        monkeypatch.setattr(runner, "_load_pairs", lambda names: pairs)
+        monkeypatch.setattr(runner, "_extract_feature_rows", lambda p: self._rows(p))
+        artifact = tmp_path / "model.json"
+        runner.run(enabled_datasets=["conplag"], artifact_path=artifact)
+        return artifact
+
+    def test_each_held_out_group_gets_a_loadable_fold_model(
+        self, tmp_path, monkeypatch
+    ):
+        from src.backend.engines.scoring.learned_fusion import LearnedFusionScorer
+
+        folds = tmp_path / "folds"
+        self._run(tmp_path, monkeypatch, fold_artifact_dir=folds)
+
+        index = json.loads((folds / "folds.json").read_text())
+        assert set(index) == {"conplag::1", "conplag::2", "conplag::3"}
+        for group, file_name in index.items():
+            payload = json.loads((folds / file_name).read_text())
+            assert payload["metadata"]["held_out_groups"] == [group]
+            assert LearnedFusionScorer(folds / file_name).available
+
+    def test_the_artifact_records_what_it_was_fitted_on(self, tmp_path, monkeypatch):
+        first = json.loads(self._run(tmp_path, monkeypatch).read_text())
+        second = json.loads(self._run(tmp_path, monkeypatch).read_text())
+
+        for key in (
+            "git_commit",
+            "feature_cache_recipe",
+            "training_rows_sha256",
+            "seed",
+        ):
+            assert key in first["metadata"]
+        assert first["metadata"]["training_rows_sha256"] == (
+            second["metadata"]["training_rows_sha256"]
+        )
+
+    def test_a_feature_subset_is_what_gets_fitted(self, tmp_path, monkeypatch):
+        artifact = self._run(
+            tmp_path,
+            monkeypatch,
+            feature_names=["winnowing", "structural_containment"],
+        )
+        payload = json.loads(artifact.read_text())
+        assert payload["feature_names"] == ["winnowing", "structural_containment"]
+        assert len(payload["coefficients"]) == 2
+
+
+class TestNonNegativeLogistic:
+    """The constrained fit is scikit-learn's objective with weights bounded at zero."""
+
+    def _data(self, seed=0):
+        import numpy as np
+
+        rng = np.random.default_rng(seed)
+        labels = rng.integers(0, 2, 400)
+        matrix = np.column_stack(
+            [
+                labels * 0.6 + rng.normal(0.2, 0.2, 400),
+                labels * 0.3 + rng.normal(0.3, 0.2, 400),
+            ]
+        )
+        return matrix, labels
+
+    def test_matches_scikit_learn_when_no_weight_wants_to_be_negative(self):
+        import numpy as np
+        from sklearn.linear_model import LogisticRegression
+
+        from src.backend.benchmark.runners.learned_fusion_training_runner import (
+            NonNegativeLogisticRegression,
+        )
+
+        matrix, labels = self._data()
+        ours = NonNegativeLogisticRegression().fit(matrix, labels)
+        theirs = LogisticRegression(class_weight="balanced", max_iter=1000).fit(
+            matrix, labels
+        )
+        assert (theirs.coef_ > 0).all()
+        # Same objective; the two solvers stop at slightly different tolerances.
+        assert np.allclose(ours.coef_, theirs.coef_, rtol=1e-3, atol=1e-3)
+        assert np.allclose(ours.intercept_, theirs.intercept_, rtol=1e-3, atol=1e-3)
+
+    def test_a_feature_that_would_get_a_negative_weight_gets_zero(self):
+        import numpy as np
+
+        from src.backend.benchmark.runners.learned_fusion_training_runner import (
+            NonNegativeLogisticRegression,
+        )
+
+        matrix, labels = self._data()
+        # A copy of the first column plus noise: unconstrained, the pair cancels out.
+        collinear = np.column_stack([matrix, matrix[:, 0] * 1.01 + 0.001])
+        model = NonNegativeLogisticRegression().fit(collinear, labels)
+        assert (model.coef_ >= 0).all()
+        probabilities = model.predict_proba(collinear)
+        assert probabilities.shape == (400, 2)
+        assert np.allclose(probabilities.sum(axis=1), 1.0)
+
+    def test_the_runner_records_the_constrained_model(self, tmp_path, monkeypatch):
+        fixture = TestFoldArtifactsAndProvenance()
+        artifact = fixture._run(tmp_path, monkeypatch, non_negative=True)
+        payload = json.loads(artifact.read_text())
+        assert payload["metadata"]["model"].endswith("coef>=0)")
+        assert all(value >= 0 for value in payload["coefficients"])

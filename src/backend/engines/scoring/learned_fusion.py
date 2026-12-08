@@ -31,6 +31,14 @@ DEFAULT_FEATURE_NAMES: tuple[str, ...] = (
     "coverage",
 )
 
+#: Every input the scoring path can hand the learned model (``_learned_inputs`` in the
+#: batch service). A training run fits a subset of these; the feature cache stores all
+#: of them, so alternative feature sets can be fitted without re-extracting.
+LEARNED_INPUT_NAMES: tuple[str, ...] = (
+    *DEFAULT_FEATURE_NAMES,
+    "structural_containment",
+)
+
 
 def _sigmoid(value: float) -> float:
     """Logistic sigmoid clipped for numeric stability."""

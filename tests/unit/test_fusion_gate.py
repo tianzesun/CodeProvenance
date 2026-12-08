@@ -216,15 +216,19 @@ def test_gate_cli_exit_codes(tmp_path, capsys) -> None:
     """The CLI mirrors the verdict in its exit status."""
     from src.backend.benchmark import __main__ as cli
 
-    good = tmp_path / "good.json"
-    good.write_text(json.dumps({"per_dataset_auc": dict(SHIPPED_BASELINE)}), "utf-8")
+    good = _engine_eval_candidate(tmp_path / "good", dict(SHIPPED_BASELINE))
     assert _run_cli(cli, ["fusion-gate", "--report", str(good)]) == 0
 
-    bad = tmp_path / "bad.json"
-    bad.write_text(
-        json.dumps({"per_dataset_auc": {"IR-Plag-Dataset": 0.1}}), encoding="utf-8"
-    )
+    bad = _engine_eval_candidate(tmp_path / "bad", {"IR-Plag-Dataset": 0.1})
     assert _run_cli(cli, ["fusion-gate", "--report", str(bad)]) == 1
+
+    # The same numbers as an out-of-fold training report are not comparable with the
+    # built-in bar, which is in-sample on the shipped model's training corpora.
+    oof = tmp_path / "train.json"
+    oof.write_text(json.dumps({"per_dataset_auc": dict(SHIPPED_BASELINE)}), "utf-8")
+    capsys.readouterr()
+    assert _run_cli(cli, ["fusion-gate", "--report", str(oof)]) == 1
+    assert "NOT COMPARABLE" in capsys.readouterr().out
 
 
 def test_gate_cli_uses_a_host_measured_baseline(tmp_path, capsys) -> None:
@@ -233,11 +237,12 @@ def test_gate_cli_uses_a_host_measured_baseline(tmp_path, capsys) -> None:
 
     host = tmp_path / "host"
     host.mkdir()
+    kaggle_bar = SHIPPED_BASELINE["kaggle_student_code"]
     for dataset, auc in (
-        ("IR-Plag-Dataset", 0.6184),
-        ("conplag", 0.8134),
-        # The dev machine measured 0.8833 for the same artifact.
-        ("kaggle_student_code", 0.8898),
+        ("IR-Plag-Dataset", SHIPPED_BASELINE["IR-Plag-Dataset"]),
+        ("conplag", SHIPPED_BASELINE["conplag"]),
+        # This host measures the same artifact higher than the built-in constant.
+        ("kaggle_student_code", kaggle_bar + 0.0065),
     ):
         (host / f"ENGINE_EVAL_{dataset}.json").write_text(
             json.dumps(
@@ -249,22 +254,17 @@ def test_gate_cli_uses_a_host_measured_baseline(tmp_path, capsys) -> None:
             encoding="utf-8",
         )
 
-    candidate = tmp_path / "candidate.json"
-    candidate.write_text(
-        json.dumps(
-            {
-                "per_dataset_auc": {
-                    "IR-Plag-Dataset": 0.62,
-                    "conplag": 0.82,
-                    "kaggle_student_code": 0.885,
-                }
-            }
-        ),
-        encoding="utf-8",
+    candidate = _engine_eval_candidate(
+        tmp_path / "candidate",
+        {
+            "IR-Plag-Dataset": SHIPPED_BASELINE["IR-Plag-Dataset"] + 0.002,
+            "conplag": SHIPPED_BASELINE["conplag"] + 0.002,
+            "kaggle_student_code": kaggle_bar + 0.002,
+        },
     )
 
-    # 0.885 clears the constant bar (0.8833) but not this host's measurement
-    # (0.8898), so the verdict must follow the baseline it was given.
+    # Kaggle clears the constant bar but not this host's measurement, so the
+    # verdict must follow the baseline it was given.
     assert _run_cli(cli, ["fusion-gate", "--report", str(candidate)]) == 0
     assert (
         _run_cli(
@@ -397,10 +397,7 @@ def test_gate_cli_refuses_a_baseline_from_a_different_artifact(
         encoding="utf-8",
     )
 
-    candidate = tmp_path / "candidate.json"
-    candidate.write_text(
-        json.dumps({"per_dataset_auc": dict(SHIPPED_BASELINE)}), encoding="utf-8"
-    )
+    candidate = _engine_eval_candidate(tmp_path / "candidate", dict(SHIPPED_BASELINE))
 
     with pytest.raises(SystemExit):
         _run_cli(
@@ -432,6 +429,14 @@ def test_gate_cli_refuses_a_baseline_from_a_different_artifact(
     assert "different shipped artifact" in capsys.readouterr().out
 
 
+def _engine_eval_candidate(directory, scores):
+    """A candidate measured the same way as the built-in bar: one engine-eval per corpus."""
+    directory.mkdir()
+    for dataset, auc in scores.items():
+        _engine_report(directory / f"ENGINE_EVAL_{dataset}.json", dataset, auc)
+    return directory
+
+
 def _run_cli(cli, argv: list[str]) -> int:
     """Run the benchmark CLI in-process with ``argv``."""
     import sys
@@ -448,3 +453,62 @@ def _run_cli(cli, argv: list[str]) -> int:
 def test_baseline_covers_every_product_corpus(dataset: str) -> None:
     """The gate must not silently drop a corpus it was built for."""
     assert SHIPPED_BASELINE[dataset] > 0.5
+
+
+def _training_report(path, per_dataset):
+    path.write_text(json.dumps({"per_dataset_auc": per_dataset}), encoding="utf-8")
+    return path
+
+
+def _engine_report(path, dataset, auc):
+    path.write_text(
+        json.dumps(
+            {"dataset_name": dataset, "scorers": [{"name": "fused", "auc_roc": auc}]}
+        ),
+        encoding="utf-8",
+    )
+    return path
+
+
+def test_out_of_fold_candidate_against_in_sample_bar_is_not_comparable(
+    tmp_path,
+) -> None:
+    """A retrain's LOGO AUC cannot be judged against the shipped model's in-sample AUC."""
+    from src.backend.benchmark.gate import incomparable_datasets
+
+    candidate = _training_report(
+        tmp_path / "train.json", {"conplag": 0.80, "IR-Plag-Dataset": 0.62}
+    )
+    incomparable = incomparable_datasets(
+        [candidate], [], training_datasets=["IR-Plag-Dataset", "conplag"]
+    )
+    assert incomparable == {"IR-Plag-Dataset", "conplag"}
+
+    result = evaluate_gate(
+        {**SHIPPED_BASELINE, "conplag": 0.99}, incomparable=incomparable
+    )
+    assert not result.passed
+    assert set(result.incomparable) == {"IR-Plag-Dataset", "conplag"}
+    assert result.failed == []
+    assert "NOT COMPARABLE" in result.format_table()
+    assert "control retrain" in result.format_table()
+
+
+def test_a_control_training_report_is_a_like_for_like_bar(tmp_path) -> None:
+    from src.backend.benchmark.gate import incomparable_datasets
+
+    candidate = _training_report(tmp_path / "candidate.json", {"conplag": 0.84})
+    control = _training_report(tmp_path / "control.json", {"conplag": 0.81})
+    assert (
+        incomparable_datasets([candidate], [control], training_datasets=["conplag"])
+        == set()
+    )
+
+
+def test_engine_eval_against_the_built_in_bar_stays_comparable(tmp_path) -> None:
+    from src.backend.benchmark.gate import incomparable_datasets
+
+    candidate = _engine_report(tmp_path / "eval.json", "conplag", 0.82)
+    assert (
+        incomparable_datasets([candidate], [], training_datasets=["conplag"]) == set()
+    )

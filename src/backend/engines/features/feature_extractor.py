@@ -173,6 +173,10 @@ class FeatureVector:
     # Coverage of matching code segments
     coverage: float = 0.0  # Fraction of lines matched by CodeHighlighter (0.0-1.0)
 
+    # Share of the smaller file's syntax-structure fingerprints found in the other
+    # (``engines.similarity.structural_containment``). A learned-fusion input only.
+    structural_containment: float = 0.0
+
     # Evidence fields for rule-based decisions
     ast_evidence: dict[str, Any] = field(default_factory=dict)
 
@@ -357,6 +361,7 @@ class FeatureExtractor:
         func_report = self._run_function_matching(code_a, code_b)
         cf_comparison = self._run_control_flow(code_a, code_b)
         coverage = self._compute_code_coverage(code_a, code_b)
+        structural = self._run_structural_containment(code_a, code_b, filename_a, filename_b)
 
         depth_a = cf_comparison.get("depth_a", 0) or 0
         depth_b = cf_comparison.get("depth_b", 0) or 0
@@ -391,6 +396,7 @@ class FeatureExtractor:
             structural_divergence=evidence.get("divergence_score", 0.0),
             ast_evidence=evidence,
             coverage=coverage,
+            structural_containment=structural,
         )
 
     def to_features(self, fv: FeatureVector) -> list[float]:
@@ -597,6 +603,31 @@ class FeatureExtractor:
             return 0.0
 
         return min(1.0, (2.0 * matched_tokens) / (len(tokens_a) + len(tokens_b)))
+
+    def _run_structural_containment(
+        self, a: str, b: str, filename_a: str | None, filename_b: str | None
+    ) -> float:
+        """Score syntax-structure containment, on lexical tokens when no parser fits.
+
+        The fallback keeps a pair in an unparsed language from reading as "no shared
+        structure" (0.0), which the model would take as evidence of independent work.
+        """
+        from src.backend.engines.similarity import structural_containment as sc
+
+        try:
+            language = sc.language_for_filename(filename_a) or sc.language_for_filename(
+                filename_b
+            )
+            score = sc.structural_containment(a, b, language)
+            if score is None:
+                score = sc.containment(
+                    sc.fingerprints(self._normalized_tokens(a)),
+                    sc.fingerprints(self._normalized_tokens(b)),
+                )
+            return float(score)
+        except Exception as exc:  # one engine must not fail the pair
+            logger.warning("structural_containment failed: %s", exc)
+            return 0.0
 
     def _run_graph(self, a: str, b: str) -> float | None:
         """Run CFG/DFG graph similarity when the graph backend supports the input."""

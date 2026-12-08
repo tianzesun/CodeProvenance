@@ -446,6 +446,32 @@ def main() -> int:
         help="JSONL feature cache path; makes a long extraction resumable",
     )
     learned_train_parser.add_argument(
+        "--features",
+        nargs="+",
+        default=None,
+        help=(
+            "Inputs to fit (default: the shipped seven). Any of: ast fingerprint "
+            "embedding ngram winnowing logic_flow coverage structural_containment. "
+            "The cache stores all of them, so changing this does not re-extract"
+        ),
+    )
+    learned_train_parser.add_argument(
+        "--non-negative",
+        action="store_true",
+        help=(
+            "Keep every feature weight >= 0, so more similarity never lowers a score "
+            "and correlated features cannot cancel each other out"
+        ),
+    )
+    learned_train_parser.add_argument(
+        "--fold-artifacts",
+        default=None,
+        help=(
+            "Directory for one artifact per cross-validation fold plus folds.json; "
+            "class-eval --fold-artifacts uses them to score training corpora out of fold"
+        ),
+    )
+    learned_train_parser.add_argument(
         "--dataset-weighting",
         choices=("proportional", "equal"),
         default="proportional",
@@ -556,8 +582,8 @@ def main() -> int:
         metavar="DATASET=AUC",
         help=(
             "Override the shipped-artifact bar, e.g. "
-            "--baseline IR-Plag-Dataset=0.6184 conplag=0.8134 "
-            "kaggle_student_code=0.8833"
+            "--baseline IR-Plag-Dataset=0.6624 conplag=0.8832 "
+            "kaggle_student_code=0.8778"
         ),
     )
     gate_parser.add_argument(
@@ -566,8 +592,9 @@ def main() -> int:
         metavar="PATH",
         help=(
             "engine-eval report(s) or directory(ies) that measured the SHIPPED "
-            "artifact on this host. Their fused AUC replaces the built-in bar, "
-            "which was measured on another machine and corpus copy"
+            "artifact on this host, whose fused AUC replaces the built-in bar; or "
+            "a control retrain's training report, the like-for-like bar for a "
+            "training-report candidate (out-of-fold on both sides)"
         ),
     )
     gate_parser.add_argument(
@@ -583,6 +610,31 @@ def main() -> int:
         "--json",
         action="store_true",
         help="Print the verdict as JSON instead of a table",
+    )
+
+    board_parser = subparsers.add_parser(
+        "scoreboard",
+        help=(
+            "One accuracy table with 95%% intervals from a class-evaluation run, "
+            "optionally paired against a baseline run and with the AI human-FP figures"
+        ),
+    )
+    board_parser.add_argument(
+        "--class-eval",
+        required=True,
+        help="class-evaluation run: its CLASS_EVAL_*.json or the directory holding it",
+    )
+    board_parser.add_argument(
+        "--baseline",
+        help="another class-evaluation run to report paired differences against",
+    )
+    board_parser.add_argument(
+        "--human-fp",
+        help="human false-positive artifact (engines/ai/human_fp_baseline.json)",
+    )
+    board_parser.add_argument(
+        "--output",
+        help="directory for SCOREBOARD_<run>.md and .json (default: print only)",
     )
 
     args = parser.parse_args()
@@ -893,6 +945,11 @@ def main() -> int:
             cache_path=Path(args.cache) if args.cache else None,
             dataset_weighting=args.dataset_weighting,
             prewarm_embeddings=not args.no_prewarm_embeddings,
+            feature_names=args.features,
+            fold_artifact_dir=(
+                Path(args.fold_artifacts) if args.fold_artifacts else None
+            ),
+            non_negative=args.non_negative,
         )
         print("\nLearned Fusion Training Completed!\n")
         print(
@@ -981,6 +1038,7 @@ def main() -> int:
         from src.backend.benchmark.gate import (
             collect_scores,
             evaluate_gate,
+            incomparable_datasets,
             load_baseline_metadata,
         )
 
@@ -1059,7 +1117,14 @@ def main() -> int:
                     str(path) for path in sorted(set(used_files) & set(baseline_files))
                 )
             )
-        result = evaluate_gate(scores, baselines=baselines, tolerance=args.tolerance)
+        # An out-of-fold candidate against an in-sample bar is not a comparison.
+        incomparable = incomparable_datasets(used_files, baseline_files)
+        result = evaluate_gate(
+            scores,
+            baselines=baselines,
+            tolerance=args.tolerance,
+            incomparable=incomparable,
+        )
         if args.json:
             print(
                 json.dumps(
@@ -1075,13 +1140,46 @@ def main() -> int:
                 for path in baseline_files:
                     print(f"baseline {path}")
             else:
-                print("baseline: built-in shipped-artifact constants (2026-10-22)")
+                print("baseline: built-in shipped-artifact constants (2026-12-08)")
             for path in used_files:
                 print(f"read {path}")
             if used_files or baseline_files:
                 print()
             print(result.format_table())
         return 0 if result.passed else 1
+
+    elif args.command == "scoreboard":
+        import json
+        from pathlib import Path
+
+        from src.backend.benchmark import scoreboard
+
+        run = scoreboard.load_class_eval(Path(args.class_eval))
+        baseline = (
+            scoreboard.load_class_eval(Path(args.baseline)) if args.baseline else None
+        )
+        fp_rows = (
+            scoreboard.human_fp_rows(
+                json.loads(Path(args.human_fp).read_text(encoding="utf-8"))
+            )
+            if args.human_fp
+            else []
+        )
+        rows = scoreboard.score_runs(run, baseline)
+        markdown = scoreboard.render_markdown(run, rows, baseline, fp_rows)
+        print(markdown)
+        if args.output:
+            out = Path(args.output)
+            out.mkdir(parents=True, exist_ok=True)
+            stem = f"SCOREBOARD_{run.run_id}" + (
+                f"_vs_{baseline.run_id}" if baseline else ""
+            )
+            (out / f"{stem}.md").write_text(markdown, encoding="utf-8")
+            (out / f"{stem}.json").write_text(
+                json.dumps(scoreboard.to_json(run, rows, baseline, fp_rows), indent=2),
+                encoding="utf-8",
+            )
+        return 0
 
     return 0
 
