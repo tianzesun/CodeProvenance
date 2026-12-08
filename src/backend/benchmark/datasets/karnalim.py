@@ -75,7 +75,10 @@ class KarnalimDataset(DatasetContract):
             clone_types=[CloneType.TYPE_2, CloneType.TYPE_3],
             difficulty=Difficulty.MEDIUM,
             size=size,
-            source="https://github.com/oscarkarnalim/classroom_dataset",
+            # No verified public source. github.com/oscarkarnalim/classroom_dataset,
+            # which this loader used to name, holds the FACE classroom face-image
+            # dataset, not code: do not clone it.
+            source="unverified",
             license="research",
             ground_truth_format="binary",
             description=self.dataset_description,
@@ -91,8 +94,9 @@ class KarnalimDataset(DatasetContract):
         if not self.dataset_path.exists():
             raise FileNotFoundError(
                 f"Karnalim dataset not found at {self.dataset_path}. "
-                "Clone https://github.com/oscarkarnalim/classroom_dataset and set "
-                "KARNALIM_DATASET_PATH."
+                "Point KARNALIM_DATASET_PATH at a verified copy of the classroom code "
+                "corpus. github.com/oscarkarnalim/classroom_dataset is a face-image "
+                "dataset, not this corpus."
             )
 
         self._load_samples()
