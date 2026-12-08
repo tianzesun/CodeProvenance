@@ -169,7 +169,19 @@ class EvidenceDossierService:
         """Assemble one student's dossier from the per-detector entries."""
         dossier = StudentDossier(student=name)
 
-        if ai_entry:
+        if ai_entry and ai_entry.get("error"):
+            # The detector could not score this file; its entry carries a
+            # placeholder 0.0, which the dossier showed as "AI: 0%" (read as
+            # cleared) rather than as missing evidence.
+            dossier.evidence.append(
+                EvidenceItem(
+                    type="ai_detection",
+                    severity="low",
+                    title="AI likelihood not scored (analysis failed)",
+                    detail="The AI detector could not analyse this file.",
+                )
+            )
+        elif ai_entry:
             dossier.ai_probability = _coerce_float(ai_entry.get("ai_probability"))
             dossier.ai_confidence = _coerce_float(ai_entry.get("confidence"))
             severity = _ai_severity(dossier.ai_probability)
