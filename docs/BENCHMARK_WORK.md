@@ -232,3 +232,63 @@ python -m src.backend.benchmark scoreboard --class-eval reports/class_evaluation
 
 The control is the same training command without `--non-negative` and with the default
 features. The August comparison needs a worktree at `3a6642b6` with the corpora linked in.
+
+### 1.3 Generated Python copies (pilot, 8 December): no effect, not promoted
+
+Question: does labelled Python training data move Kaggle (the Python corpus), where the
+model is weakest? Real labelled Python and C copies are scarce, so
+`benchmark/generators/classroom_copies.py` builds them from PROGpedia (accepted submissions
+to introductory assignments, University of Porto, 2003–2020, CC BY 4.0; Paiva, Leal &
+Figueira, Data in Brief 2023, doi:10.1016/j.dib.2023.108887). Each class is one problem;
+some students' latest accepted Python 3 solutions are copied with recorded disguises
+(renaming to names other students used, statement reordering, dead code, loop conversion,
+template wrapping, combinations), and the innocent pairs are independent solutions to the
+same problem. Every file goes through the same normaliser, so formatting never marks a copy.
+The `template` disguise is held out of training and kept for evaluation.
+
+Pilot corpus `progpedia_copies_python`: 7 problems, 226 files, 75 copies, 112 innocent
+pairs. Candidate `synth8` is the promoted recipe (8 features, weights ≥ 0) trained on IR-Plag
++ ConPlag + the generated corpus. Out of fold, against the production model, same pairs:
+
+| Corpus | AUC change (95%) | Innocent ≥0.35 | Innocent ≥0.65 |
+| --- | ---: | ---: | ---: |
+| Kaggle (one class, by pair) | +0.001 (−0.001 to +0.003) | −0.5 pts | −1.0 pts |
+| ConPlag | +0.002 (−0.001 to +0.005) | −0.8 pts | 0.0 pts |
+| IR-Plag | −0.003 (−0.007 to +0.000) | −4.8 pts | 0.0 pts |
+| Generated Python copies | +0.000 | −0.9 pts | −0.9 pts |
+
+- **The disguises are too easy.** The production model already catches every generated copy
+  at both bands, held-out `template` copies included (median score 0.93; AUC 0.999). With
+  nothing left to learn, the refit barely moves (structural 4.63 → 5.07, ngram 1.05 → 1.58,
+  embedding 0.11 → 0) and no corpus changes beyond noise.
+- **What the corpus is good for:** the innocent side. Independent solutions to the same short
+  problem reach the review band 12% of the time and the high band about 3% (0–9% by
+  problem), against ConPlag's 1.5%. It is a usable false-positive check for short Python
+  exercises.
+- **Next for 1.3:** copies that are hard for the current model. Candidates are rewrites by a
+  self-hosted LLM (student code must not go to an external API) or the real labelled holdout.
+  Rule-based disguises at a larger scale are not worth building.
+- The pilot corpus was generated before a fix that made the name pool independent of
+  `PYTHONHASHSEED`. The committed generator gives the same sample on every run, but not that
+  exact sample.
+
+Reproduce:
+
+```bash
+python -m src.backend.benchmark.generators.classroom_copies \
+  --progpedia data/datasets/progpedia --out data/datasets/progpedia_copies_python
+B=reports/fusion_training/baseline_20261208
+python -m src.backend.benchmark fusion-train-learned \
+  --datasets IR-Plag-Dataset conplag progpedia_copies_python \
+  --cache $B/features.jsonl --output $B/synth8 --artifact $B/synth8.json \
+  --fold-artifacts $B/folds_synth8 --non-negative \
+  --features ast fingerprint embedding ngram winnowing logic_flow coverage structural_containment
+python -m src.backend.benchmark.runners.class_evaluation_runner \
+  --datasets kaggle_student_code IR-Plag-Dataset conplag progpedia_copies_python \
+  --output reports/class_evaluation/synth8 --artifact $B/synth8.json --fold-artifacts $B/folds_synth8
+python -m src.backend.benchmark scoreboard --class-eval reports/class_evaluation/synth8 \
+  --baseline <production-model run>
+```
+
+A corpus the baseline run did not score is now reported on its own, with no difference row,
+instead of being filtered to zero pairs.

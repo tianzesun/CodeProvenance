@@ -84,7 +84,11 @@ class ClassResult:
 
 
 #: Class-name prefix -> the training runner's dataset name, for fold lookup.
-_TRAINING_DATASET = {"conplag": "conplag", "IR-Plag": "IR-Plag-Dataset"}
+_TRAINING_DATASET = {
+    "conplag": "conplag",
+    "IR-Plag": "IR-Plag-Dataset",
+    "progpedia_copies_python": "progpedia_copies_python",
+}
 
 
 def training_group(class_name: str) -> str | None:
@@ -99,13 +103,16 @@ def artifact_for_class(
 ) -> Path | None:
     """The artifact that should score a class: its fold model, else ``artifact``.
 
-    ``None`` means the shipped model. A training-corpus class missing from
-    ``folds.json`` is an error, not a silent in-sample score.
+    ``None`` means the shipped model. A class from a corpus the fold models were
+    trained on must have its own fold; a missing one is an error, not a silent
+    in-sample score. A corpus they never saw is out of sample, so ``artifact``
+    scores it.
     """
     if fold_artifacts is not None:
         index = json.loads((fold_artifacts / "folds.json").read_text())
+        trained_on = {key.split("::", 1)[0] for key in index}
         group = training_group(class_name)
-        if group is not None:
+        if group is not None and group.split("::", 1)[0] in trained_on:
             if group not in index:
                 raise KeyError(f"{class_name}: no fold artifact for group {group}")
             return fold_artifacts / index[group]
@@ -176,7 +183,7 @@ def load_conplag(root: Path = DATASET_ROOT) -> Iterator[ClassSet]:
         yield ClassSet(f"conplag/{problem}", files[problem], labels[problem])
 
 
-def load_student_holdout(holdout: Path) -> Iterator[ClassSet]:
+def load_student_holdout(holdout: Path, prefix: str = "student") -> Iterator[ClassSet]:
     """Each assignment folder of a labelled student holdout is a class.
 
     The layout is the one ``docs/STUDENT_DATA_REQUEST_PACK.md`` asks for:
@@ -212,13 +219,25 @@ def load_student_holdout(holdout: Path) -> Iterator[ClassSet]:
                 labels[_pair(file_a, file_b)] = int(label)
         problem_txt = folder / "problem.txt"
         problem = problem_txt.read_text().strip() if problem_txt.exists() else ""
-        yield ClassSet(f"student/{problem or folder.name}", files, labels)
+        yield ClassSet(f"{prefix}/{problem or folder.name}", files, labels)
+
+
+def load_progpedia_copies(root: Path = DATASET_ROOT) -> Iterator[ClassSet]:
+    """Generated PROGpedia classes (``benchmark.generators.classroom_copies``).
+
+    Every labelled pair is scored, held-out recipes included: they are what shows
+    whether a model trained on the other recipes catches a disguise it never saw.
+    """
+    yield from load_student_holdout(
+        root / "progpedia_copies_python", prefix="progpedia_copies_python"
+    )
 
 
 LOADERS = {
     "kaggle_student_code": load_kaggle,
     "IR-Plag-Dataset": load_irplag,
     "conplag": load_conplag,
+    "progpedia_copies_python": load_progpedia_copies,
 }
 
 

@@ -55,7 +55,12 @@ SUPPORTED_DATASETS: tuple[str, ...] = (
     "conplag",
     "kaggle_student_code",
     "poolc_600k_python",
+    "progpedia_copies_python",
 )
+
+#: Corpora in the classroom layout (``<problem>/submissions`` + ``pairs.csv``) built by
+#: ``benchmark.generators.classroom_copies``; each problem folder is one CV group.
+CLASSROOM_LAYOUT_DATASETS: dict[str, str] = {"progpedia_copies_python": "python"}
 MODEL_DESCRIPTION = "LogisticRegression(class_weight=balanced)"
 NON_NEGATIVE_MODEL_DESCRIPTION = "LogisticRegression(class_weight=balanced, coef>=0)"
 
@@ -588,6 +593,8 @@ class LearnedFusionTrainingRunner:
                 pairs = self._load_kaggle_pairs()
             elif dataset_name == "poolc_600k_python":
                 pairs = self._load_poolc_pairs()
+            elif dataset_name in CLASSROOM_LAYOUT_DATASETS:
+                pairs = self._load_classroom_layout_pairs(dataset_name)
             else:  # pragma: no cover - guarded by run()
                 raise ValueError(f"Unsupported training dataset: {dataset_name}")
             pairs = self._limit_pairs(pairs)
@@ -724,6 +731,61 @@ class LearnedFusionTrainingRunner:
                         },
                     )
                 )
+        return pairs
+
+    def _load_classroom_layout_pairs(self, dataset_name: str) -> list[LabeledPair]:
+        """Labelled pairs of a generated classroom corpus, minus its held-out recipes.
+
+        Copies made with a recipe listed in the corpus's ``metadata.json`` under
+        ``held_out_recipes`` are left out of training and kept for evaluation, so a
+        class evaluation can show whether the model caught a disguise it never saw.
+        """
+        from src.backend.benchmark.generators.classroom_copies import (
+            held_out_recipes,
+            recipe_of,
+        )
+
+        root = self._find_dataset_dir(dataset_name)
+        held_out = held_out_recipes(root)
+        language = CLASSROOM_LAYOUT_DATASETS[dataset_name]
+        pairs: list[LabeledPair] = []
+        skipped = 0
+        for folder in sorted(p for p in root.iterdir() if p.is_dir()):
+            submissions = folder / "submissions"
+            pairs_csv = folder / "pairs.csv"
+            if not (submissions.is_dir() and pairs_csv.exists()):
+                continue
+            with open(pairs_csv, newline="", encoding="utf-8") as handle:
+                for row in csv.DictReader(handle):
+                    notes = row.get("notes", "")
+                    if recipe_of(notes) in held_out:
+                        skipped += 1
+                        continue
+                    path_a = submissions / row["file_a"].strip()
+                    path_b = submissions / row["file_b"].strip()
+                    if not (path_a.exists() and path_b.exists()):
+                        continue
+                    pairs.append(
+                        LabeledPair(
+                            pair_id=f"{folder.name}:{path_a.name}:{path_b.name}",
+                            code_a=self._read_code(path_a),
+                            code_b=self._read_code(path_b),
+                            label=int(row["label"]),
+                            language=language,
+                            metadata={
+                                "dataset": dataset_name,
+                                "problem": folder.name,
+                                "notes": notes,
+                            },
+                        )
+                    )
+        if skipped:
+            logger.info(
+                "%s: %s held-out copies (%s) kept out of training",
+                dataset_name,
+                skipped,
+                ", ".join(sorted(held_out)),
+            )
         return pairs
 
     def _load_poolc_pairs(self) -> list[LabeledPair]:
