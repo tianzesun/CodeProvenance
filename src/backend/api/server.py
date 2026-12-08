@@ -8484,21 +8484,6 @@ async def detect_ai_generated_code(
                 resolved_assignment_name = assignment.name
                 resolved_course_id = str(assignment.course_id)
                 resolved_course_name = course.name if course else ""
-                if current_user and current_user.get("tenant_id"):
-                    db_job = db.query(Job).filter(Job.id == job_id).first()
-                    if db_job is None:
-                        db_job = Job(
-                            id=job_id,
-                            tenant_id=current_user["tenant_id"],
-                            name=resolved_assignment_name,
-                            assignment_id=assignment_id,
-                            status="processing",
-                        )
-                        db.add(db_job)
-                    else:
-                        db_job.assignment_id = assignment_id
-                        db_job.name = resolved_assignment_name
-                    db.commit()
         except Exception:
             logger.warning("Could not resolve AI review assignment", exc_info=True)
             return JSONResponse(
@@ -8527,6 +8512,29 @@ async def detect_ai_generated_code(
             status_code=400,
             content={"error": "Upload at least one valid code file or ZIP archive."},
         )
+
+    # Written only once the files are accepted: a row written before this
+    # check outlived a rejected upload and stayed "processing" forever.
+    if assignment_id and current_user and current_user.get("tenant_id"):
+        try:
+            with SessionLocal() as db:
+                db.add(
+                    Job(
+                        id=job_id,
+                        tenant_id=current_user["tenant_id"],
+                        name=resolved_assignment_name,
+                        assignment_id=assignment_id,
+                        status="processing",
+                    )
+                )
+                db.commit()
+        except Exception:
+            logger.warning("Could not record AI review job row", exc_info=True)
+            shutil.rmtree(job_dir, ignore_errors=True)
+            return JSONResponse(
+                status_code=400,
+                content={"error": "The selected assignment could not be loaded."},
+            )
 
     _job_report_dir(job_id).mkdir(parents=True, exist_ok=True)
     _jobs[job_id] = {
