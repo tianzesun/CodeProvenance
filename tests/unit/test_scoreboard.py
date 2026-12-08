@@ -115,6 +115,25 @@ def test_a_better_run_shows_a_positive_paired_difference(tmp_path):
     assert row.delta_ci["auc"][0] > 0
 
 
+def test_a_corpus_missing_from_the_baseline_is_scored_alone(tmp_path):
+    base = _pairs(seed=1)
+    extra = [
+        dict(r, **{"class": r["class"].replace("conplag", "newset")}) for r in base
+    ]
+    _write_run(tmp_path / "base", "CLASS_EVAL_1", base, _class_rows(base))
+    run_pairs = base + extra
+    _write_run(tmp_path / "new", "CLASS_EVAL_2", run_pairs, _class_rows(run_pairs))
+    rows = scoreboard.score_runs(
+        scoreboard.load_class_eval(tmp_path / "new"),
+        scoreboard.load_class_eval(tmp_path / "base"),
+    )
+    by_corpus = {row.corpus: row for row in rows}
+    assert by_corpus["newset"].labelled == len(extra)
+    assert by_corpus["newset"].metrics["auc"] is not None
+    assert not by_corpus["newset"].delta
+    assert by_corpus["conplag"].delta["auc"] == 0.0
+
+
 def test_shown_share_counts_every_pair_not_only_labelled_ones(tmp_path):
     pairs = _pairs(classes=5)
     classes = _class_rows(pairs)

@@ -179,8 +179,20 @@ def test_training_classes_are_scored_by_their_fold_model(tmp_path):
 
 def test_a_training_class_without_a_fold_model_is_an_error(tmp_path):
     """Falling back to the full model would report an in-sample score as out of fold."""
-    (tmp_path / "folds.json").write_text("{}")
+    (tmp_path / "folds.json").write_text('{"conplag::11": "fold_conplag__11.json"}')
     import pytest
 
     with pytest.raises(KeyError):
         runner.artifact_for_class("conplag/12", None, tmp_path)
+
+
+def test_a_corpus_the_folds_never_saw_is_scored_by_the_full_model(tmp_path):
+    (tmp_path / "folds.json").write_text('{"conplag::11": "fold_conplag__11.json"}')
+    candidate = tmp_path / "candidate.json"
+    chosen = runner.artifact_for_class(
+        "progpedia_copies_python/00000006", candidate, tmp_path
+    )
+    assert chosen == candidate
+    assert runner.training_group("progpedia_copies_python/00000006") == (
+        "progpedia_copies_python::00000006"
+    )

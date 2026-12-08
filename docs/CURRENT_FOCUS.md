@@ -114,6 +114,11 @@ as its UI.
     ≥0.875 gate by 0.002 (0.873 vs 0.880), a difference the interval doesn't separate
     from zero. Rollback: `git checkout <previous commit> --
     src/backend/engines/similarity/models/learned_fusion_model.json`.
+- **Generated Python copies pilot** (2026-12-08; `docs/BENCHMARK_WORK.md` § 1.3): a
+  PROGpedia-based generator of labelled Python copies. Training on them changes no corpus
+  beyond noise (Kaggle AUC +0.001, CI −0.001 to +0.003), because the production model
+  already catches every rule-based disguise. Not promoted. Harder copies, such as
+  self-hosted LLM rewrites, would be the next attempt.
 
 ## Current Active Areas
 

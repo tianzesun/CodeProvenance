@@ -198,14 +198,18 @@ def score_runs(
 
     results: list[CorpusScore] = []
     for corpus, rows in sorted(by_corpus.items()):
-        if baseline is not None:
-            rows = [row for row in rows if _pair_key(row) in baseline_scores]
+        paired = [row for row in rows if _pair_key(row) in baseline_scores]
+        # A corpus the baseline never scored is reported on its own, without a
+        # difference, rather than filtered down to nothing.
+        compare = bool(paired)
+        if compare:
+            rows = paired
         labels = np.array([int(row["label"]) for row in rows])
         scores = np.array([float(row["score"]) for row in rows])
         clusters = np.array([row["class"] for row in rows])
         base = (
             np.array([baseline_scores[_pair_key(row)] for row in rows])
-            if baseline is not None
+            if compare
             else None
         )
         ci, delta_ci, interval = bootstrap(labels, scores, clusters, base)
