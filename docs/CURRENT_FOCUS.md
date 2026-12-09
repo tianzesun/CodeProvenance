@@ -119,6 +119,15 @@ as its UI.
   beyond noise (Kaggle AUC +0.001, CI −0.001 to +0.003), because the production model
   already catches every rule-based disguise. Not promoted. Harder copies, such as
   self-hosted LLM rewrites, would be the next attempt.
+- **AI detector abstains on short files** (2026-12-08, branch
+  `feat/ai-short-code-abstain`): files under 15 lines (`min_scoring_lines` in
+  `ai_ensemble_config.yaml`) are shown as "Too short to assess" and not scored,
+  because under 15 lines the score ranked AI below human on CoDet-M4 (AUC 0.436).
+  Re-measured live: CoDet-M4 AUC on scored files is 0.588 (49% of AI and 34% of
+  human files skipped); Kaggle student FP is unchanged (2.9% / 3.5% / 5.2% at
+  0.70 / 0.50 / 0.40) with 21 of 174 files skipped. AI caught at 0.70 drops from
+  2.2% to 1.6%. This is an honesty fix, not an accuracy fix; LeetCode-style
+  code is still inverted above 15 lines.
 
 ## Current Active Areas
 

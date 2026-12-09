@@ -5414,10 +5414,19 @@ def _compute_code_metrics(code: str) -> dict[str, Any]:
     }
 
 
-def _ai_failed_entry(name: str, language: str, code: str) -> dict[str, Any]:
+def _ai_failed_entry(
+    name: str,
+    language: str,
+    code: str,
+    *,
+    error: str = "analysis_failed",
+    indicator: str = "AI analysis failed for this file; it was not scored.",
+) -> dict[str, Any]:
     """Per-file entry for a file the detector could not score.
 
-    The details are logged server-side; the entry carries a generic message.
+    ``error`` is ``analysis_failed`` for a failure (details are logged
+    server-side; the entry carries a generic message) or ``too_short`` when the
+    detector abstained on a file too short to assess.
     """
     return {
         "name": name,
@@ -5430,7 +5439,7 @@ def _ai_failed_entry(name: str, language: str, code: str) -> dict[str, Any]:
         "signals": {},
         "signal_labels": {},
         "signal_interpretations": {},
-        "indicators": ["AI analysis failed for this file; it was not scored."],
+        "indicators": [indicator],
         "flagged_lines": [],
         "flagged_regions": [],
         "classifier": None,
@@ -5438,7 +5447,7 @@ def _ai_failed_entry(name: str, language: str, code: str) -> dict[str, Any]:
         "annotated_snippet": [],
         "evidence_patterns": {},
         "code_metrics": _compute_code_metrics(code),
-        "error": "analysis_failed",
+        "error": error,
     }
 
 
@@ -5451,7 +5460,12 @@ def _build_ai_detection_summary(submissions: dict[str, str]) -> dict[str, Any]:
     if not submissions:
         return {}
 
-    from src.backend.engines.ai.orchestrator import AIDetectionOrchestrator
+    from src.backend.engines.ai.orchestrator import (
+        TOO_SHORT_ERROR as AI_TOO_SHORT_ERROR,
+    )
+    from src.backend.engines.ai.orchestrator import (
+        AIDetectionOrchestrator,
+    )
 
     try:
         detector = AIDetectionOrchestrator()
@@ -5478,6 +5492,20 @@ def _build_ai_detection_summary(submissions: dict[str, str]) -> dict[str, Any]:
         except Exception:
             logger.exception("AI detection failed for %s", name)
             entries.append(_ai_failed_entry(name, language, code))
+            continue
+        if result.get("error") == AI_TOO_SHORT_ERROR:
+            # The detector abstained: below its minimum length the score is
+            # worse than chance, so the file is shown as not scored.
+            indicators = result.get("indicators") or []
+            entries.append(
+                _ai_failed_entry(
+                    name,
+                    language,
+                    code,
+                    error=AI_TOO_SHORT_ERROR,
+                    indicator=str(indicators[0]) if indicators else "Too short to assess.",
+                )
+            )
             continue
         if result.get("error"):
             # The engine caught its own exception and returned a placeholder 0.0;
@@ -5561,15 +5589,21 @@ def _finalise_ai_detection_summary(
 ) -> dict[str, Any]:
     """Aggregate per-file detection entries into a batch summary.
 
-    Raises when there are no entries at all (every file failed), which
-    causes the background job to be marked as failed upstream.
+    Raises when no file was scored and none was abstained on as too short
+    (every file failed), which causes the background job to be marked as
+    failed upstream.
     """
     entries.sort(key=lambda entry: (-entry["ai_probability"], entry["name"]))
 
     # Failed files carry a placeholder 0.0; counting them would dilute the
     # average and report them as "low" rather than unscored.
+    from src.backend.engines.ai.orchestrator import TOO_SHORT_ERROR
+
     scored = [entry for entry in entries if not entry.get("error")]
-    if not scored:
+    # Too-short files were abstained on, not failed: a batch of only short
+    # files is a finished check, not a failed job.
+    too_short = [entry for entry in entries if entry.get("error") == TOO_SHORT_ERROR]
+    if not scored and not too_short:
         raise ValueError("AI detection failed for every submitted file")
 
     detection_methods = {entry["method"] for entry in scored if entry["method"]}
@@ -5580,7 +5614,9 @@ def _finalise_ai_detection_summary(
     for entry in scored:
         distribution[_ai_bucket(entry["ai_probability"])] += 1
 
-    average_score = sum(entry["ai_probability"] for entry in scored) / len(scored)
+    average_score = (
+        sum(entry["ai_probability"] for entry in scored) / len(scored) if scored else 0.0
+    )
     highest_score = max((entry["ai_probability"] for entry in scored), default=0.0)
     signal_summary = {
         name: {
@@ -5646,7 +5682,8 @@ def _finalise_ai_detection_summary(
             if entry["ai_probability"] >= AI_MEDIUM_RISK_THRESHOLD
         ),
         "total_files": len(entries),
-        "failed_files": len(entries) - len(scored),
+        "failed_files": len(entries) - len(scored) - len(too_short),
+        "too_short_files": len(too_short),
         "average_score": round(average_score, 3),
         "highest_score": round(highest_score, 3),
         "distribution": distribution,

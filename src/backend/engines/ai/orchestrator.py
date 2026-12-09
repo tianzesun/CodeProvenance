@@ -46,7 +46,15 @@ DEFAULT_ML_BLEND: dict[str, float] = {
     # files moves 6.25% -> 6.0%. A ``classifier_only_cap`` of 0 disables it.
     "corroboration_floor": 0.30,
     "classifier_only_cap": 0.35,
+    # Below this many lines the detector abstains instead of scoring. Measured
+    # 2026-12-08 on CoDet-M4 Python (899 files): under 15 lines the shipped
+    # score ranks AI below human (AUC 0.436; heuristic 0.370), so any number
+    # there misleads. 0 disables the gate.
+    "min_scoring_lines": 15,
 }
+
+# ``error`` code on an abstained result; callers show the file as "not scored".
+TOO_SHORT_ERROR = "too_short"
 
 
 def blend_config(config: dict[str, Any] | None = None) -> dict[str, float]:
@@ -255,20 +263,11 @@ class AIDetectionOrchestrator:
         # keeps it. Left in, it moved scores on real student files by up to 0.16 and
         # across a band. Removing it shifts no line numbers.
         code = (code or "").removeprefix("﻿")
-        if not code or len(code.strip()) < 20:
-            return {
-                "ai_probability": 0.0,
-                "confidence": 0.0,
-                "method": "heuristic",
-                "model": "Heuristic statistical fingerprint analysis (no trained model)",
-                "signals": {},
-                "signal_labels": {},
-                "indicators": ["Code too short for reliable detection"],
-                "flagged_lines": [],
-                "flagged_regions": [],
-                "language": language,
-                "layers": {},
-            }
+        # Same count as the blend length gate and the measurement scripts.
+        line_count = len(code.splitlines())
+        min_lines = int(blend_config(self._blend_config())["min_scoring_lines"])
+        if not code or len(code.strip()) < 20 or line_count < min_lines:
+            return self._too_short_result(language, line_count, min_lines)
 
         # Layer 1: Binoculars — only when the active pair's thresholds are
         # trustworthy (published pair, a measured pair in KNOWN_CALIBRATED_PAIRS,
@@ -338,7 +337,6 @@ class AIDetectionOrchestrator:
             # heuristic score rather than trusting it outright (see
             # blend_ml_heuristic for the length gate and disagreement cap).
             heuristic_probability = self._heuristic_fuse(signals)
-            line_count = len(code.splitlines())
             blend_conf = blend_config(self._blend_config())
             fused_probability, capped = blend_ml_heuristic(
                 float(ml_probability),
@@ -504,6 +502,37 @@ class AIDetectionOrchestrator:
             # placeholder as a genuine low score.
             result["error"] = legacy_result["error"]
         return result
+
+    @staticmethod
+    def _too_short_result(
+        language: str, line_count: int, min_lines: int
+    ) -> dict[str, Any]:
+        """Abstain: too little code to score.
+
+        The 0.0 is a placeholder; ``error`` tells callers to show the file as not
+        scored rather than as a low score.
+        """
+        return {
+            "ai_probability": 0.0,
+            "confidence": 0.0,
+            "method": "abstained",
+            "model": "",
+            "signals": {},
+            "signal_labels": {},
+            "indicators": [
+                (
+                    f"Too short to assess ({line_count} lines; at least "
+                    f"{max(min_lines, 1)} needed). Not scored: on files this short "
+                    "the detector does worse than chance."
+                )
+            ],
+            "flagged_lines": [],
+            "flagged_regions": [],
+            "language": language,
+            "layers": {},
+            "line_count": line_count,
+            "error": TOO_SHORT_ERROR,
+        }
 
     def _safeguards_config(self) -> dict[str, Any]:
         """Load false-positive safeguard thresholds from the shared config."""

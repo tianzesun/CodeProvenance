@@ -99,6 +99,14 @@ code the live detector ranks at chance.**
 - **Student FP re-measured the same day** (`measure_human_fp.py`, 174 Kaggle
   files): 2.9% at ≥0.70, 3.4% at ≥0.50, 5.2% at ≥0.40, against the published
   2.3% / 3.4% / 9.8%. The in-product artifact was not changed.
+- **Short files are no longer scored (2026-12-08).** Below 15 lines the
+  detector abstains ("Too short to assess"), as Turnitin does below 300 words.
+  Live re-run: AUC 0.588 on the scored files (219 of 449 AI and 155 of 450
+  human skipped); at the 0.70 band, 1.6% of AI caught and 1.1% of human
+  flagged; Kaggle student FP unchanged at 2.9%, with 21 of 174 files skipped.
+  The script's all-files `roc_auc` (0.458) counts skipped files as 0.0, and
+  more AI files are short, so use `roc_auc_scored`. LeetCode stays inverted
+  above 15 lines (0.237 offline), so the heuristic is still the weak link.
 - **Reproduce:** download `dataset_without_comments.parquet` into
   `data/datasets/codet_m4/raw/`, build the balanced JSONL (python, `split ==
   test`, 150 per source × label, seed 17, ids `codet_<source>_<label>_<n>`),

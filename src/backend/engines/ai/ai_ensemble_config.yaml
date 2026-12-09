@@ -90,6 +90,11 @@ safeguards:
 # explainable signals call human, the fused score is capped below the 0.70
 # high-risk threshold instead of convicting on the classifier alone.
 orchestrator:
+  # Files shorter than this are not scored ("too short to assess"). Measured
+  # 2026-12-08 on CoDet-M4 Python: under 15 lines the score ranks AI below
+  # human (AUC 0.436). Abstaining does not change student false-positive
+  # rates (no flagged student file is that short). 0 disables the gate.
+  min_scoring_lines: 15
   # Classifier weight (vs heuristic) once the file is at/above ml_full_lines.
   ml_base_weight: 0.50
   # At/below this line count the classifier gets only 20% of its base weight
