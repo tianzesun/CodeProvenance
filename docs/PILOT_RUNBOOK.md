@@ -116,6 +116,11 @@ Use two instructor accounts on a listed domain (A, B) and one outside it (C).
 - Keep deployments frozen except fixes, each through staging (§2, §5, §6).
 - Collect instructor feedback on false flags and missed copies; this is the labelled data the bands
   wait for (docs/STUDENT_DATA_REQUEST_PACK.md, `class_evaluation_runner --student-holdout`).
+  The pair statuses instructors set on the results page are the labels: *Confirmed* is a copy,
+  *Dismissed* is clean, and *Needs review* and *Escalated* without a viva are left out. Once the
+  data steward approves, `python scripts/export_review_holdout.py --job <id> --output <dir>` writes
+  them, with pseudonymous file names, in the layout the evaluation reads. Ask instructors to set a
+  status on every pair they look at, including the ones they clear.
 - **Suspected privacy or security incident** (wrong person seeing student work, a leaked
   credential): stop and report to privacy.utoronto.ca or security.utoronto.ca before changing
   anything.

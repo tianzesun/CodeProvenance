@@ -12,14 +12,25 @@ Then:
     python scripts/export_review_holdout.py --job <job id> [--job ...] --output <dir>
     python -m src.backend.benchmark.runners.class_evaluation_runner --student-holdout <dir>
 
-A review records what the instructor *did*, not what was true, so only these
-become labels (``label_pair``):
+Two sources say what an instructor decided about a pair:
 
-* ``0`` (clean): the latest review is ``no_action`` and no viva on either
-  student found a problem, or both students' vivas confirmed authorship.
-* ``1`` (copy): the latest review is ``step_up_verification`` or
-  ``formal_escalation`` and a viva on either student identified a breach.
+* The **results-page status** (``similarity_results.review_status``), which is
+  what instructors set in the product: *Confirmed* (asked for with "confirm only
+  after you have reviewed the code"), *Dismissed* or *Escalated*.
+* A **review disposition** (``pair_reviews``, ``POST /api/jobs/{id}/reviews``),
+  which records what the instructor *did*, not what was true.
 
+Only these become labels (``label_pair``):
+
+* ``1`` (copy): the status is *Confirmed*, unless both students' vivas confirmed
+  authorship; or the pair was escalated (status or disposition) and a viva on
+  either student identified a breach.
+* ``0`` (clean): the status is *Dismissed*, or the latest review is
+  ``no_action``, and no viva on either student found a problem; or both
+  students' vivas confirmed authorship.
+
+When the status and the disposition point different ways (*Confirmed* or an
+escalation against *Dismissed* or ``no_action``), the pair is left out.
 Every other reviewed pair is left out and counted. Every submission of the
 analysis is exported, labelled or not, because the runner scores the whole
 class.
@@ -62,6 +73,11 @@ ESCALATED_DISPOSITIONS = frozenset({"step_up_verification", "formal_escalation"}
 CONCERN_OUTCOMES = frozenset({"breach_identified", "concerns_unresolved"})
 BREACH_OUTCOME = "breach_identified"
 CONFIRMED_OUTCOME = "authorship_confirmed"
+#: Results-page statuses (``similarity_results.review_status``) that are decisions.
+CONFIRMED_STATUS = "confirmed"
+DISMISSED_STATUS = "dismissed"
+ESCALATED_STATUS = "escalated"
+DECISIVE_STATUSES = frozenset({CONFIRMED_STATUS, DISMISSED_STATUS, ESCALATED_STATUS})
 #: Used when a submission name has no extension, so the file still gets one.
 FALLBACK_SUFFIX = ".txt"
 PAIRS_HEADER = ("file_a", "file_b", "label", "notes")
@@ -86,36 +102,104 @@ class ExportedClass:
     skipped: Counter[str] = field(default_factory=Counter)
 
 
-def label_pair(
+#: Which way each results-page status points: 1 towards a copy, 0 towards clean.
+_STATUS_LEANS = {CONFIRMED_STATUS: 1, ESCALATED_STATUS: 1, DISMISSED_STATUS: 0}
+
+
+def _disposition_leans(disposition: str | None) -> int | None:
+    """Which way a review disposition points, or ``None`` when it points nowhere."""
+    if disposition in CLEAR_DISPOSITIONS:
+        return 0
+    if disposition in ESCALATED_DISPOSITIONS:
+        return 1
+    return None
+
+
+def _from_disposition(
     disposition: str, viva_a: str | None, viva_b: str | None
 ) -> tuple[int | None, str]:
-    """Turn a pair's latest review and the two students' vivas into a label.
+    """The label a review disposition and the vivas imply, or why there is none."""
+    outcomes = {viva_a, viva_b} - {None}
+    if disposition in ESCALATED_DISPOSITIONS and BREACH_OUTCOME in outcomes:
+        return 1, ""
+    if viva_a == CONFIRMED_OUTCOME and viva_b == CONFIRMED_OUTCOME:
+        return 0, ""
+    if disposition in CLEAR_DISPOSITIONS:
+        if outcomes & CONCERN_OUTCOMES:
+            return None, "review cleared it but a viva found a problem"
+        return 0, ""
+    if disposition in ESCALATED_DISPOSITIONS:
+        return None, "escalated without a viva that identified a breach"
+    return None, f"disposition {disposition} is not a verdict"
+
+
+def _from_status(
+    status: str, viva_a: str | None, viva_b: str | None
+) -> tuple[int | None, str]:
+    """The label a results-page status and the vivas imply, or why there is none."""
+    outcomes = {viva_a, viva_b} - {None}
+    both_confirmed = viva_a == CONFIRMED_OUTCOME and viva_b == CONFIRMED_OUTCOME
+    if status == CONFIRMED_STATUS:
+        if both_confirmed:
+            return None, "confirmed, but both vivas confirmed authorship"
+        return 1, ""
+    if status == DISMISSED_STATUS:
+        if outcomes & CONCERN_OUTCOMES:
+            return None, "dismissed, but a viva found a problem"
+        return 0, ""
+    if BREACH_OUTCOME in outcomes:
+        return 1, ""
+    if both_confirmed:
+        return 0, ""
+    return None, "escalated without a viva that identified a breach"
+
+
+def label_pair(
+    disposition: str | None,
+    viva_a: str | None,
+    viva_b: str | None,
+    status: str | None = None,
+) -> tuple[int | None, str]:
+    """Turn a pair's review decisions and the two students' vivas into a label.
 
     Args:
-        disposition: The pair's latest review disposition.
+        disposition: The pair's latest review disposition, if it has one.
         viva_a: Viva outcome recorded for the first submission, if any.
         viva_b: Viva outcome recorded for the second submission, if any.
+        status: The pair's results-page review status, if any. Statuses that
+            are not decisions (``unreviewed``, ``needs_review``) are ignored.
 
     Returns:
         ``(label, reason)``: ``label`` is ``1``, ``0`` or ``None`` (left out),
         and ``reason`` names the evidence (written to ``notes``) or why the
         pair was left out.
     """
+    status = status if status in DECISIVE_STATUSES else None
     outcomes = {viva_a, viva_b} - {None}
-    evidence = f"review:{disposition}"
+    evidence_parts = []
+    if status:
+        evidence_parts.append(f"status:{status}")
+    if disposition:
+        evidence_parts.append(f"review:{disposition}")
     if outcomes:
-        evidence += ";viva:" + ",".join(sorted(outcomes))
-    if disposition in ESCALATED_DISPOSITIONS and BREACH_OUTCOME in outcomes:
-        return 1, evidence
-    if viva_a == CONFIRMED_OUTCOME and viva_b == CONFIRMED_OUTCOME:
-        return 0, evidence
-    if disposition in CLEAR_DISPOSITIONS:
-        if outcomes & CONCERN_OUTCOMES:
-            return None, "review cleared it but a viva found a problem"
-        return 0, evidence
-    if disposition in ESCALATED_DISPOSITIONS:
-        return None, "escalated without a viva that identified a breach"
-    return None, f"disposition {disposition} is not a verdict"
+        evidence_parts.append("viva:" + ",".join(sorted(outcomes)))
+    evidence = ";".join(evidence_parts)
+
+    leanings = {_STATUS_LEANS.get(status), _disposition_leans(disposition)} - {None}
+    if len(leanings) > 1:
+        return None, "the results-page status and the review disagree"
+    if status:
+        label, reason = _from_status(status, viva_a, viva_b)
+        # Confirmed and Dismissed are verdicts: they stand or fall with the vivas.
+        # Escalated is not, so an undecided one defers to the review.
+        if label is not None:
+            return label, evidence
+        if status != ESCALATED_STATUS or not disposition:
+            return None, reason
+    if disposition:
+        label, reason = _from_disposition(disposition, viva_a, viva_b)
+        return (label, evidence) if label is not None else (None, reason)
+    return None, "no review decision"
 
 
 def pseudonymise(names: list[str]) -> dict[str, str]:
@@ -141,6 +225,7 @@ def build_class(
     sources: dict[str, str],
     reviews: list[PairReviewRow],
     vivas: dict[str, str],
+    statuses: dict[tuple[str, str], str] | None = None,
 ) -> ExportedClass:
     """Build one assignment folder's contents from an analysis.
 
@@ -149,6 +234,8 @@ def build_class(
         sources: Submission name to its code.
         reviews: The latest review of each reviewed pair.
         vivas: Submission name to its recorded viva outcome.
+        statuses: Results-page review status by pair, keyed ``(min, max)`` of
+            the two submission names (``pair_statuses``).
 
     Returns:
         The pseudonymised files, the labelled ``pairs.csv`` rows, and counts of
@@ -159,12 +246,24 @@ def build_class(
     exported = ExportedClass(
         name=name, files={mapping[sub]: code for sub, code in present.items()}, rows=[]
     )
-    for review in reviews:
-        a, b = review.submission_a, review.submission_b
+    dispositions = {
+        (min(r.submission_a, r.submission_b), max(r.submission_a, r.submission_b)): (
+            r.disposition
+        )
+        for r in reviews
+    }
+    decided = {
+        pair: status
+        for pair, status in (statuses or {}).items()
+        if status in DECISIVE_STATUSES
+    }
+    for a, b in sorted(set(dispositions) | set(decided)):
         if a not in present or b not in present:
             exported.skipped["submission code not found"] += 1
             continue
-        label, reason = label_pair(review.disposition, vivas.get(a), vivas.get(b))
+        label, reason = label_pair(
+            dispositions.get((a, b)), vivas.get(a), vivas.get(b), decided.get((a, b))
+        )
         if label is None:
             exported.skipped[reason] += 1
             continue
@@ -187,6 +286,21 @@ def latest_reviews(rows: list[tuple[str, str, str]]) -> list[PairReviewRow]:
     for a, b, disposition in rows:
         latest[(min(a, b), max(a, b))] = PairReviewRow(a, b, disposition)
     return list(latest.values())
+
+
+def pair_statuses(
+    rows: list[tuple[str, str, str | None]]
+) -> dict[tuple[str, str], str]:
+    """Results-page statuses keyed by unordered pair, ``(min, max)`` of the names.
+
+    Args:
+        rows: ``(file_a, file_b, review_status)`` in either order; rows without a
+            status are ignored.
+
+    Returns:
+        Status by pair.
+    """
+    return {(min(a, b), max(a, b)): status for a, b, status in rows if status}
 
 
 def write_class(output: Path, exported: ExportedClass) -> None:
@@ -232,7 +346,7 @@ def output_problem(output: Path) -> str | None:
 
 
 def load_class(db: object, job_id: str) -> ExportedClass | None:
-    """Read one analysis's code, reviews and vivas and build its folder.
+    """Read one analysis's code, review decisions and vivas and build its folder.
 
     Args:
         db: Database session.
@@ -241,8 +355,14 @@ def load_class(db: object, job_id: str) -> ExportedClass | None:
     Returns:
         The class to write, or ``None`` when the analysis does not exist.
     """
-    from src.backend.api.server import _read_job_submission_sources
-    from src.backend.models.database import Job, PairReview, Submission, VivaOutcome
+    from src.backend.api.server import _get_job, _read_job_submission_sources
+    from src.backend.models.database import (
+        Job,
+        PairReview,
+        SimilarityResult,
+        Submission,
+        VivaOutcome,
+    )
 
     if db.query(Job.id).filter(Job.id == job_id).first() is None:
         return None
@@ -261,8 +381,35 @@ def load_class(db: object, job_id: str) -> ExportedClass | None:
         .filter(VivaOutcome.job_id == job_id)
         .all()
     )
+    # The results page saves each status to similarity_results and to the job's
+    # stored results; the stored results cover pairs whose row was never written.
+    stored = (_get_job(job_id) or {}).get("results") or []
+    statuses = pair_statuses(
+        [
+            (r.get("file_a"), r.get("file_b"), r.get("review_status"))
+            for r in stored
+            if isinstance(r, dict) and r.get("file_a") and r.get("file_b")
+        ]
+    )
+    status_rows = (
+        db.query(
+            SimilarityResult.submission_a_id,
+            SimilarityResult.submission_b_id,
+            SimilarityResult.review_status,
+        )
+        .filter(
+            SimilarityResult.job_id == job_id,
+            SimilarityResult.review_status.isnot(None),
+        )
+        .all()
+    )
+    statuses |= pair_statuses([tuple(r) for r in status_rows])
     return build_class(
-        job_id, sources, latest_reviews([tuple(r) for r in review_rows]), vivas
+        job_id,
+        sources,
+        latest_reviews([tuple(r) for r in review_rows]),
+        vivas,
+        statuses,
     )
 
 
