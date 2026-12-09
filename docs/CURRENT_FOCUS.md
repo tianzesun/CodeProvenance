@@ -137,6 +137,11 @@ as its UI.
   to +0.31, on every source) but flag 51–62% of Kaggle students at 0.70.
   Pre-LLM PROGpedia student code looks human to it, so the labelled classroom
   holdout decides whether a high-precision flag is worth building.
+- **Pilot reviews become labels** (2026-12-09): `scripts/export_review_holdout.py` read
+  only `pair_reviews`, which the results page never writes, so pilot reviews would have
+  exported nothing. It now also reads the results-page statuses (Confirmed = copy,
+  Dismissed = clean), checked against the vivas. An integration test covers the path from
+  upload to export. No schema change was needed.
 
 ## Current Active Areas
 

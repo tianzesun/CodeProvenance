@@ -12,6 +12,7 @@ from scripts.export_review_holdout import (
     label_pair,
     latest_reviews,
     output_problem,
+    pair_statuses,
     pseudonymise,
     write_class,
 )
@@ -39,6 +40,49 @@ def test_label_pair_needs_a_verdict(
 ) -> None:
     """Only a cleared review or a viva-backed escalation becomes a label."""
     assert label_pair(disposition, viva_a, viva_b)[0] == label
+
+
+@pytest.mark.parametrize(
+    ("status", "disposition", "viva_a", "viva_b", "label"),
+    [
+        # What the results page records: Confirmed and Dismissed are verdicts.
+        ("confirmed", None, None, None, 1),
+        ("dismissed", None, None, None, 0),
+        ("confirmed", None, "authorship_confirmed", "authorship_confirmed", None),
+        ("dismissed", None, "concerns_unresolved", None, None),
+        ("escalated", None, None, None, None),
+        ("escalated", None, None, "breach_identified", 1),
+        ("needs_review", None, None, None, None),
+        ("unreviewed", "no_action", None, None, 0),
+        # Both sources: agreement labels, disagreement leaves the pair out.
+        ("confirmed", "formal_escalation", None, None, 1),
+        ("confirmed", "conversation", None, None, 1),
+        ("dismissed", "no_action", None, None, 0),
+        ("confirmed", "no_action", None, None, None),
+        ("dismissed", "formal_escalation", "breach_identified", None, None),
+    ],
+)
+def test_label_pair_reads_the_results_page_status(
+    status: str,
+    disposition: str | None,
+    viva_a: str | None,
+    viva_b: str | None,
+    label: int | None,
+) -> None:
+    """The status instructors set in the product is a label unless evidence disagrees."""
+    assert label_pair(disposition, viva_a, viva_b, status)[0] == label
+
+
+def test_label_pair_records_every_source_in_the_notes() -> None:
+    """The notes say which decisions the label came from."""
+    assert label_pair("formal_escalation", "breach_identified", None, "confirmed") == (
+        1,
+        "status:confirmed;review:formal_escalation;viva:breach_identified",
+    )
+    assert label_pair(None, None, None, "confirmed") == (1, "status:confirmed")
+    assert label_pair("no_action", None, None, "confirmed")[1] == (
+        "the results-page status and the review disagree"
+    )
 
 
 def test_pseudonymise_hides_names_and_keeps_extensions() -> None:
@@ -85,6 +129,42 @@ def test_build_class_skips_unlabelled_and_missing_pairs() -> None:
         "disposition conversation is not a verdict": 1,
         "submission code not found": 1,
     }
+
+
+def test_pair_statuses_keys_by_unordered_pair() -> None:
+    """Statuses saved as (b, a) find the pair stored as (a, b); empty ones are dropped."""
+    rows = [("b.py", "a.py", "confirmed"), ("a.py", "c.py", None)]
+    assert pair_statuses(rows) == {("a.py", "b.py"): "confirmed"}
+
+
+def test_build_class_labels_pairs_that_only_have_a_status() -> None:
+    """Most pilot decisions are results-page statuses with no pair_reviews row."""
+    sources = {"ann.py": "print(1)\n", "bob.py": "print(2)\n", "cy.py": "print(3)\n"}
+    statuses = {
+        ("ann.py", "bob.py"): "confirmed",
+        ("ann.py", "cy.py"): "dismissed",
+        ("bob.py", "cy.py"): "needs_review",
+    }
+    exported = build_class("job-1", sources, [], {}, statuses)
+    assert exported.rows == [
+        ("submission001.py", "submission002.py", 1, "status:confirmed"),
+        ("submission001.py", "submission003.py", 0, "status:dismissed"),
+    ]
+    assert not exported.skipped
+
+
+def test_build_class_drops_pairs_whose_sources_disagree() -> None:
+    """A status and a review pointing different ways are counted, not guessed."""
+    sources = {"ann.py": "print(1)\n", "bob.py": "print(2)\n"}
+    exported = build_class(
+        "job-1",
+        sources,
+        [PairReviewRow("bob.py", "ann.py", "no_action")],
+        {},
+        {("ann.py", "bob.py"): "confirmed"},
+    )
+    assert exported.rows == []
+    assert exported.skipped == {"the results-page status and the review disagree": 1}
 
 
 def test_export_round_trips_through_the_runner(tmp_path: Path) -> None:
