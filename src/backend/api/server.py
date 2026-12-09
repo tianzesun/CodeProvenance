@@ -2480,9 +2480,13 @@ def _extract_zip(zip_path: PathLib, target_dir: PathLib) -> list[str]:
     extracted = []
     with zipfile.ZipFile(zip_path, "r") as zf:
         for member in zf.namelist():
-            if member.endswith("/"):
+            # Windows PowerShell 5.1 ``Compress-Archive`` stores ``A1\alice\main.py``.
+            # Read as one file name on Linux, it lost the student folders (one
+            # student's files were paired against each other) and dependency folders.
+            member_name = member.replace("\\", "/")
+            if member_name.endswith("/"):
                 continue
-            member_path = PathLib(member)
+            member_path = PathLib(member_name)
             if _is_archive_junk(member_path):
                 continue
             if _is_code_file(member_path.name):
