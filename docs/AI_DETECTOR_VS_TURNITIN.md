@@ -117,6 +117,80 @@ code the live detector ranks at chance.**
 - **Caveats:** not student code; GitHub samples are often functions pulled
   from larger files; ±~0.05 per source at n=150.
 
+## Binoculars with small code-model pairs (2026-12-09): ranks well, fails student FP
+
+Offline probe of the roadmap's step 2: does Binoculars become useful with a
+*code* model pair? Nothing in production changed; the layer stays off.
+
+- **Pairs:** deepseek-coder-1.3b base/instruct and Qwen2.5-Coder-1.5B
+  base/instruct (fp16 on the shared T4, one model on the GPU at a time,
+  ≤512 tokens; median 0.29 s and 0.67 s per file). The 6.7B deepseek pair was
+  not run: the shared GPU had 2–6 GB free all night.
+- **Method:** `scripts/probe_binoculars_pairs.py` computes the reference score
+  (performer log-perplexity ÷ observer→performer cross-entropy) on files of
+  15+ lines and compares it with the production orchestrator (shipped
+  classifier) dumped the same night with `measure_ai_accuracy.py`. The
+  CoDet-M4 baseline reproduces 0.588 exactly. Thresholds and the stacked
+  blend are fitted on 800 files from the AIGCodeSet grouped *training* fold,
+  never on the files reported. Intervals: paired bootstrap, 2,000 rounds.
+- **Ranking (AUC, files of 15+ lines; gain over production with 95% CI):**
+
+  | Corpus / slice | Production | deepseek 1.3B alone | Qwen-Coder 1.5B alone | deepseek, orchestrator fuse | deepseek, stacked |
+  | --- | ---: | ---: | ---: | ---: | ---: |
+  | CoDet-M4 all (230 AI / 295 human) | 0.588 | 0.843 (+0.255, +0.194 to +0.310) | 0.839 (+0.251, +0.188 to +0.310) | 0.764 | 0.816 |
+  | · Codeforces | 0.865 | 0.840 (−0.025, −0.090 to +0.038) | 0.876 | 0.896 | 0.911 |
+  | · GitHub | 0.593 | 0.895 (+0.302) | 0.829 | 0.718 | 0.832 |
+  | · LeetCode | 0.237 | 0.816 (+0.578) | 0.831 | 0.697 | 0.733 |
+  | · 15–40 lines | 0.502 | 0.815 (+0.313) | 0.827 | 0.693 | 0.764 |
+  | · 40+ lines | 0.726 | 0.866 (+0.139) | 0.885 | 0.848 | 0.891 |
+  | AIGCodeSet grouped holdout (314 / 556) | 0.638 | 0.717 (+0.080, +0.027 to +0.133) | 0.685 (+0.048, −0.000 to +0.096) | 0.680 | 0.734 |
+
+  The gain is not Codeforces length: it comes from GitHub and LeetCode, where
+  the heuristic is inverted, and holds in both length bands. (The AIGCodeSet
+  baseline, 0.638, is above the published 0.591 because the shipped classifier
+  was trained on all of AIGCodeSet, holdout problems included.)
+- **Kaggle student false positives (174 files, short files not flagged):**
+
+  | Score | ≥0.40 | ≥0.50 | ≥0.70 |
+  | --- | ---: | ---: | ---: |
+  | Production | 5.2% | 3.4% | 2.9% |
+  | deepseek, orchestrator fuse | 77.6% | 73.6% | 51.1% |
+  | deepseek, stacked | 87.9% | 87.4% | 62.1% |
+  | Qwen-Coder, orchestrator fuse | 79.3% | 75.9% | 56.9% |
+
+- **Why** (deepseek pair; the Qwen pair looks the same on Kaggle, median raw 0.647):
+  Binoculars rates the Kaggle student files as *more* machine-like
+  than CoDet-M4's AI files (median raw 0.675 vs 0.805; AUC of CoDet AI against
+  Kaggle 0.209). 66% of them fall under the cut that lets through 1% of
+  AIGCodeSet human files. This is not novice code in general: pre-LLM
+  PROGpedia student solutions (345 files, 2003–2020) look human (median 1.037,
+  0% under that cut, AUC against CoDet AI 0.946). The Kaggle files do not
+  share a template (ad-hoc check: median 6% of a file's lines shared with ≥10% of the
+  class, as in PROGpedia). Whether they are tutorial-like or partly
+  AI-assisted can't be told from here; their human label is by construction.
+- **Verdict:** fails gate 2 by a wide margin, so no production PR. Binoculars
+  is the strongest *ranking* signal measured so far, on every source, so the
+  decisive test is the labelled classroom holdout
+  (`docs/STUDENT_DATA_REQUEST_PACK.md`): if real course submissions behave
+  like PROGpedia rather than Kaggle, a high-precision Binoculars flag becomes
+  worth building.
+- **Reproduce** (artifacts outside the repo; copy
+  `src/backend/engines/ai/models/` into a fresh worktree first, or the
+  baseline runs heuristic-only):
+
+  ```bash
+  A=<artifacts>
+  python scripts/probe_binoculars_pairs.py corpora --out $A/corpora
+  python scripts/measure_ai_accuracy.py --corpus codet_m4 --limit 0 --dump-scores $A/baseline/codet_m4_baseline.json
+  for c in aigc_holdout aigc_train; do python scripts/measure_ai_accuracy.py --datasets $A/corpora \
+      --corpus $c --limit 0 --dump-scores $A/baseline/${c}_baseline.json; done
+  python scripts/probe_binoculars_pairs.py score --manifest $A/corpora/manifest.jsonl \
+      --observer deepseek-ai/deepseek-coder-1.3b-base --performer deepseek-ai/deepseek-coder-1.3b-instruct \
+      --cache $A/bino/deepseek-coder-1.3b.jsonl
+  python scripts/probe_binoculars_pairs.py report --manifest $A/corpora/manifest.jsonl \
+      --bino $A/bino/deepseek-coder-1.3b.jsonl --baseline-dir $A/baseline
+  ```
+
 ## Capability matrix
 
 Legend: **LIVE** = on in default production config · **DISABLED** = built but
@@ -142,7 +216,7 @@ off by default (`ai_ensemble_config.yaml`) · **PARTIAL** = works but limited ·
 | 15 | Published false-positive-rate targets | **LIVE** (measured + in-product) | **LIVE** (<1% claimed at ≥20% AI at launch; revised rate later withheld; independent estimates 5–20%) | par | Human-code FP measured and surfaced in-product (accuracy page, results banner, dossier) since the 2026-09-21 recalibration: **2.3%** of novice student Python flags at the 0.70 high band (9.8% at 0.40), 0% on community code — `docs/HUMAN_FP_BASELINE.md`. |
 | 16 | External holdout beyond one dataset | **PARTIAL** (measured 2026-11-06) | **LIVE** | par | CoDet-M4 Python, source-balanced: final AUC **0.523** (ML alone 0.667, heuristic 0.458) — see "External holdout" above. Accuracy numbers still come from AIGCodeSet; no student-code holdout yet. FPR validation UI exists (`/tools/fpr-validation`). |
 | 17 | Score-as-signal framing (not proof) | **LIVE** | **LIVE** | BEST | Both explicitly tell users not to treat scores as sole basis for action. |
-| 18 | Binoculars / open detection SOTA | MISSING (not installed) | n/a | optional | Not installed in `requirements.txt`. |
+| 18 | Binoculars / open detection SOTA | **DISABLED** (measured 2026-12-09) | n/a | optional | Small code-model pairs rank AI far better than production on CoDet-M4 (0.84 vs 0.588) but flag 51–62% of Kaggle students at 0.70; see "Binoculars with small code-model pairs" above. |
 | 19 | Per-generator calibration (GEMINI/LLAMA/CODESTRAL) | **DISABLED** (measured, not surfaced) | n/a | par | Measured: CODESTRAL AUC 0.72 > LLAMA 0.68 > GEMINI 0.60 on grouped holdout. |
 | 20 | Model versioning & retrainability | **LIVE** | closed | — | `AICodeClassifier` content-derived version hash; `save`/`load`; `/api/ai-detect/retrain` exists. |
 

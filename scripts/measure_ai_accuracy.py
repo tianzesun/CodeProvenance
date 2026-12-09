@@ -190,6 +190,9 @@ def main() -> int:
                     "ml_score": fusion.get("ml_score"),
                     "heuristic_score": fusion.get("heuristic_score"),
                     "disagreement_capped": fusion.get("disagreement_capped"),
+                    # Per-signal values, so other fusions (e.g. the Binoculars
+                    # weighted fuse) can be replayed offline from the dump.
+                    "signals": result.get("signals") or {},
                 }
             )
         return out
