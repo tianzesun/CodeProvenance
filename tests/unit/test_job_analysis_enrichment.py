@@ -2,6 +2,8 @@
 
 import zipfile
 
+import pytest
+
 from src.backend.api.server import (
     _audit_benchmark_pairs,
     _benchmark_split_guard,
@@ -20,6 +22,7 @@ from src.backend.application.services.batch_detection_service import (
 )
 
 
+@pytest.mark.usefixtures("ai_length_gate_off")
 def test_build_ai_detection_summary_returns_assignment_payload() -> None:
     submissions = {
         "human.py": """

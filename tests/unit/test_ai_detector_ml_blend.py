@@ -170,9 +170,10 @@ class TestOrchestratorSafeBlendIntegration:
         # Below ml_min_lines the length gate holds the classifier at ~0.10
         # weight, so the fused score is mostly the stylistic heuristic. A
         # reviewer must be told that, instead of being shown a bare number that
-        # reads like a verdict from the trained model.
+        # reads like a verdict from the trained model. 20 lines: scored (at or
+        # above min_scoring_lines) but still under ml_min_lines.
         short_code = "\n".join(
-            f"row_{index} = load_{index}(path_{index})" for index in range(10)
+            f"row_{index} = load_{index}(path_{index})" for index in range(20)
         )
 
         monkeypatch.setattr(
@@ -184,9 +185,9 @@ class TestOrchestratorSafeBlendIntegration:
         )
         result = AIDetectionOrchestrator().analyze(short_code, language="python")
 
-        assert result["layers"]["fusion"]["line_count"] == 10
+        assert result["layers"]["fusion"]["line_count"] == 20
         assert any(
-            "Short file (10 lines)" in indicator and "limited signal" in indicator
+            "Short file (20 lines)" in indicator and "limited signal" in indicator
             for indicator in result["indicators"]
         )
 

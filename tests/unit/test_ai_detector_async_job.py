@@ -101,7 +101,8 @@ class TestFinalizeAIDetectionJob:
 class TestAIDetectionSummaryFailures:
     """Files the detector could not score must not count as real low scores."""
 
-    GOOD_CODE = "def add(a, b):\n    return a + b\n" * 5
+    # 20 lines: at or above the orchestrator's minimum scoring length.
+    GOOD_CODE = "def add(a, b):\n    return a + b\n" * 10
 
     def _patch_orchestrator(self, monkeypatch) -> None:
         real_cls = orchestrator_module.AIDetectionOrchestrator

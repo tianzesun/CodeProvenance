@@ -98,6 +98,23 @@ def event_loop() -> Generator[asyncio.AbstractEventLoop, None, None]:
     loop.close()
 
 
+@pytest.fixture
+def ai_length_gate_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Let the AI orchestrator score files below ``min_scoring_lines``.
+
+    For tests of other scoring logic that use short fixtures; the gate itself
+    is tested in ``test_ai_detector_length_gate.py``.
+    """
+    from src.backend.engines.ai.orchestrator import AIDetectionOrchestrator
+
+    original = AIDetectionOrchestrator._blend_config
+
+    def _gate_off(self: AIDetectionOrchestrator) -> dict:
+        return {**original(self), "min_scoring_lines": 0}
+
+    monkeypatch.setattr(AIDetectionOrchestrator, "_blend_config", _gate_off)
+
+
 @pytest.fixture(autouse=True)
 def _no_real_analysis_broker(monkeypatch: pytest.MonkeyPatch) -> None:
     """Run uploads in-process, never through a Redis that happens to be up.

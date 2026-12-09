@@ -7,6 +7,8 @@ with Falcon-fitted thresholds: it contributes no signal, never loads the
 models, and the method reflects what actually fused.
 """
 
+import pytest
+
 from src.backend.engines.ai import orchestrator as orch_module
 from src.backend.engines.ai.orchestrator import AIDetectionOrchestrator
 
@@ -17,6 +19,9 @@ AI_CODE = (
     '        raise ValueError("values must not be empty")\n'
     "    return sum(values) / len(values)\n"
 )
+
+
+pytestmark = pytest.mark.usefixtures("ai_length_gate_off")
 
 
 class _StubDetector:

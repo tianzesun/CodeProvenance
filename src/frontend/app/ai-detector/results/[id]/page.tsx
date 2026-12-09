@@ -365,7 +365,8 @@ function SubmissionCard({ entry, expanded, onToggle }) {
           </div>
         )}
 
-        {entry.error && (
+        {/* "too_short" is an abstention, not a failure; its reason is in the indicators. */}
+        {entry.error && entry.error !== 'too_short' && (
           <div role="alert" className="mt-2 text-xs text-red-700 dark:text-red-400">
             {typeof entry.error === 'string' ? entry.error : (entry.error?.message || 'An error occurred')}
           </div>

@@ -10,6 +10,8 @@ These guard against the specific failures found while tuning the detector:
   learned models are unavailable.
 """
 
+import pytest
+
 from src.backend.engines.ai.orchestrator import AIDetectionOrchestrator
 from src.backend.engines.ai.transformer_detector import (
     AIDetectionLayer,
@@ -168,6 +170,7 @@ class TestOrchestratorSeparation:
 class TestAIDetectionLayerHonesty:
     """The layer must delegate to the real engine, not fabricate scores."""
 
+    @pytest.mark.usefixtures("ai_length_gate_off")
     def test_human_code_not_flagged_constant(self) -> None:
         layer = AIDetectionLayer()
         result = layer.analyze(HUMAN_TERSE)

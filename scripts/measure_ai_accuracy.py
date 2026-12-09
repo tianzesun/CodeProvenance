@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import random
 import statistics
 import sys
@@ -184,6 +185,8 @@ def main() -> int:
                     "ai_probability": float(result.get("ai_probability", 0.0)),
                     "method": result.get("method"),
                     "lines": len(code.splitlines()),
+                    # Too short to assess: the 0.0 is a placeholder, not a score.
+                    "abstained": result.get("error") == "too_short",
                     "ml_score": fusion.get("ml_score"),
                     "heuristic_score": fusion.get("heuristic_score"),
                     "disagreement_capped": fusion.get("disagreement_capped"),
@@ -229,8 +232,20 @@ def main() -> int:
     student_scores = [row["ai_probability"] for row in student_rows]
 
     auc = _roc_auc(ai_scores, human_scores)
+    # ``roc_auc`` keeps abstained files at their 0.0 placeholder (what a reviewer
+    # effectively sees: not flagged); ``roc_auc_scored`` ranks only scored files.
+    auc_scored = _roc_auc(
+        [row["ai_probability"] for row in ai_rows if not row["abstained"]],
+        [row["ai_probability"] for row in human_rows if not row["abstained"]],
+    )
     report = {
         "corpus": args.corpus,
+        "abstained": {
+            "ai": sum(row["abstained"] for row in ai_rows),
+            "human": sum(row["abstained"] for row in human_rows),
+            "student_human": sum(row["abstained"] for row in student_rows),
+        },
+        "roc_auc_scored": None if math.isnan(auc_scored) else round(auc_scored, 4),
         "ai": _summarize(ai_scores),
         "human": _summarize(human_scores),
         "student_human": _summarize(student_scores) if student_scores else {"count": 0},

@@ -7,6 +7,8 @@ measured accuracy figure covers them, so the result must carry a note.
 
 from typing import Any
 
+import pytest
+
 from src.backend.engines.ai.orchestrator import AIDetectionOrchestrator
 
 NOTE = "Classifier not applied to this language"
@@ -22,6 +24,9 @@ public class Main {
     }
 }
 """
+
+
+pytestmark = pytest.mark.usefixtures("ai_length_gate_off")
 
 
 class _StubEnsemble:

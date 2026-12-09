@@ -198,6 +198,8 @@ def main() -> int:
                 "lines": len(code.splitlines()),
                 "chars": len(code),
                 "ai_probability": probability,
+                # Too short to assess: counted as not flagged in the FP rates.
+                "abstained": result.get("error") == "too_short",
                 "method": result.get("method"),
                 "ml_score": fusion.get("ml_score"),
                 "heuristic_score": fusion.get("heuristic_score"),
@@ -218,6 +220,12 @@ def main() -> int:
             corpus: _summarize(scores) for corpus, scores in sorted(by_corpus.items())
         },
         "runtime_seconds": round(time.time() - started, 1),
+        "abstained": {
+            corpus: sum(
+                1 for row in per_file if row["corpus"] == corpus and row["abstained"]
+            )
+            for corpus in sorted(by_corpus)
+        },
     }
     if args.dump_scores:
         report["per_file"] = per_file
@@ -250,6 +258,9 @@ def main() -> int:
         "",
         "All inputs are known-human, so every flag above is a false positive.",
         "Thresholds: 0.40 = medium band, 0.50 = neutral cut, 0.70 = high band.",
+        "Files too short to assess are not scored and count as not flagged: "
+        + ", ".join(f"{c} {n}" for c, n in report["abstained"].items())
+        + ".",
     ]
     md_path = out_dir / f"human_fp_report_{stamp}.md"
     md_path.write_text("\n".join(lines) + "\n", encoding="utf-8")

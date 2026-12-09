@@ -200,7 +200,11 @@ class AIDetectionLayer:
         confidence = result.get("confidence", 0.0)
 
         medium, high = self._thresholds()
-        if ai_prob >= high:
+        if result.get("error"):
+            # Not scored (too short to assess, or the analysis failed): the 0.0
+            # is a placeholder and must not read as "likely_human".
+            decision = "not_scored"
+        elif ai_prob >= high:
             decision = "likely_ai"
         elif ai_prob >= medium:
             decision = "review"
