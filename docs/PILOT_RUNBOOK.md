@@ -107,6 +107,10 @@ Use two instructor accounts on a listed domain (A, B) and one outside it (C).
 - It catches near-verbatim and renamed copies well; copies rewritten inside a student's own code are
   often missed (as with JPlag and Dolos). Short files and shared starter code are held at review.
 - AI authorship checks are off.
+- Each check marks up to 5 **spot checks**: pairs just below the flag threshold, chosen at random
+  and not flagged by IntegrityDesk. Please open each one and mark it *Confirmed* or *Dismissed*.
+  This is how the pilot learns which copies the threshold misses. It takes a minute per check, and
+  the status filter lists them.
 - Work is private until you share it. If you cannot share or open cases, ask the administrator to
   add you to the organization.
 - You will be asked to sign in again once after the pilot deploy, and at least weekly after that.
@@ -120,7 +124,11 @@ Use two instructor accounts on a listed domain (A, B) and one outside it (C).
   *Dismissed* is clean, and *Needs review* and *Escalated* without a viva are left out. Once the
   data steward approves, `python scripts/export_review_holdout.py --job <id> --output <dir>` writes
   them, with pseudonymous file names, in the layout the evaluation reads. Ask instructors to set a
-  status on every pair they look at, including the ones they clear.
+  status on every pair they look at, including the ones they clear. Reviewed spot checks are
+  tagged `sample:spot_check;p=<probability>` in the export's notes, so copies found among them
+  can be weighted up to every pair just below the threshold. That count is the pilot's estimate of
+  what the threshold misses, and it is the evidence the threshold review (`CURRENT_FOCUS.md`,
+  active area 2) is waiting for.
 - **Suspected privacy or security incident** (wrong person seeing student work, a leaked
   credential): stop and report to privacy.utoronto.ca or security.utoronto.ca before changing
   anything.

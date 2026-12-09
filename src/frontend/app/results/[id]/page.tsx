@@ -622,6 +622,8 @@ export default function ResultsPage() {
         _evidence: strong,
         _status: st,
         _key: k,
+        // Chosen at random from just below the flag threshold (backend spot_checks).
+        _spot: Boolean(r.spot_check),
         verdict: verdict,
       };
     });
@@ -629,8 +631,10 @@ export default function ResultsPage() {
     // Filter
     const q = searchTerm.trim().toLowerCase();
     rows = rows.filter((row) => {
-      const simOk = row._score >= minSimilarity;
-      const statusOk = statusFilter === 'all' || row._status === statusFilter;
+      // A spot check sits below the threshold on purpose, so the similarity filter never hides it.
+      const simOk = row._spot || row._score >= minSimilarity;
+      const statusOk = statusFilter === 'all'
+        || (statusFilter === 'spot_check' ? row._spot : row._status === statusFilter);
       const textOk = !q || (row.file_a || '').toLowerCase().includes(q) || (row.file_b || '').toLowerCase().includes(q);
       return simOk && statusOk && textOk;
     });
@@ -661,7 +665,7 @@ export default function ResultsPage() {
       const top = new Set(
         [...rows].sort((a, b) => b._score - a._score).slice(0, resultLimit).map((row) => row._key),
       );
-      rows = rows.filter((row) => top.has(row._key));
+      rows = rows.filter((row) => top.has(row._key) || row._spot);
     }
     // Re-assign dense rank after filter
     return Object.assign(rows.map((row, i) => ({ ...row, _denseRank: i + 1 })), { matching });
@@ -698,6 +702,9 @@ export default function ResultsPage() {
     const parts = [
       `This pair scored ${similarityDisplay}% overall, ${similarityDisplay >= cutoff ? 'at or above' : 'below'} the ${cutoff}% flag threshold.`,
     ];
+    if (activeResult.spot_check) {
+      parts.push('IntegrityDesk did not flag it. It is a spot check, chosen at random from the pairs just below the threshold: marking it Confirmed or Dismissed shows what the threshold misses.');
+    }
     if (activeResult.review_hold === 'short_files') {
       parts.push('The score is held at 50% because at least one file is very short: a few lines are too little evidence to rank a pair higher, however alike they look.');
     } else if (activeResult.review_hold === 'shared_code') {
@@ -1006,6 +1013,7 @@ export default function ResultsPage() {
               <option value="confirmed">Confirmed</option>
               <option value="dismissed">Dismissed</option>
               <option value="escalated">Escalated</option>
+              <option value="spot_check">Spot checks</option>
             </select>
           </div>
 
@@ -1122,6 +1130,14 @@ export default function ResultsPage() {
                             <span className={`font-mono text-sm font-semibold ${row._score >= 0.75 ? 'text-red-600 dark:text-red-400' : row._score >= 0.45 ? 'text-amber-600 dark:text-amber-400' : 'text-slate-600 dark:text-slate-400'}`}>
                               {Math.round((row._score || 0) * 100)}%
                             </span>
+                            {row._spot && (
+                              <span
+                                className="ml-1.5 rounded bg-indigo-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300"
+                                title="Not flagged. Chosen at random from pairs just below the threshold: marking it Confirmed or Dismissed shows what the threshold misses."
+                              >
+                                Spot check
+                              </span>
+                            )}
                             {row.review_hold && (
                               <span
                                 className="ml-1.5 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-semibold uppercase text-slate-500 dark:bg-slate-800 dark:text-slate-400"

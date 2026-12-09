@@ -10293,7 +10293,7 @@ async def get_job_queue(request: Request, limit: int = 20):
 @app.get("/api/jobs/{job_id}")
 async def get_job_status(job_id: str, request: Request):
     job = _require_job_access(job_id, request)
-    return JSONResponse(content=job)
+    return JSONResponse(content=_with_spot_checks(job))
 
 
 @app.post("/api/jobs/{job_id}/cancel")
@@ -10781,6 +10781,36 @@ def _derive_job_review_status(results: list[dict[str, Any]], threshold: float) -
     return "needs_review"
 
 
+def _with_spot_checks(job: dict[str, Any]) -> dict[str, Any]:
+    """The job with ``spot_check: true`` on the pairs sampled for a spot check.
+
+    A few pairs just below the flag threshold are chosen at random for review, so
+    what the threshold misses becomes measurable (``engines/scoring/spot_checks``).
+    The choice depends only on the job id and its scores, so it is recomputed here
+    rather than stored; only the marked pairs are copied.
+    """
+    results = job.get("results")
+    if not isinstance(results, list) or not results:
+        return job
+    from src.backend.engines.scoring.spot_checks import spot_checks
+
+    chosen = spot_checks(
+        str(job.get("id") or job.get("job_id") or ""),
+        results,
+        _coerce_float(job.get("threshold"), 0.5),
+    )
+    if not chosen:
+        return job
+    marked = list(results)
+    for index, r in enumerate(marked):
+        if not isinstance(r, dict):
+            continue
+        a, b = r.get("file_a"), r.get("file_b")
+        if a and b and (min(a, b), max(a, b)) in chosen:
+            marked[index] = {**r, "spot_check": True}
+    return {**job, "results": marked}
+
+
 @app.patch("/api/job/{job_id}/review")
 async def update_job_review(job_id: str, request: Request):
     # Review dispositions are durable decisions; a demo session records none.
@@ -10860,7 +10890,7 @@ async def update_job_review(job_id: str, request: Request):
     job["review_updated_at"] = datetime.now().isoformat()
     _jobs[job_id] = job
     _persist_job(job_id)
-    return JSONResponse(content=_jobs[job_id])
+    return JSONResponse(content=_with_spot_checks(_jobs[job_id]))
 
 
 @app.delete("/api/job/{job_id}")
