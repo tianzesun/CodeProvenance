@@ -265,9 +265,8 @@ pairs. Candidate `synth8` is the promoted recipe (8 features, weights ≥ 0) tra
   problem reach the review band 12% of the time and the high band about 3% (0–9% by
   problem), against ConPlag's 1.5%. It is a usable false-positive check for short Python
   exercises.
-- **Next for 1.3:** copies that are hard for the current model. Candidates are rewrites by a
-  self-hosted LLM (student code must not go to an external API) or the real labelled holdout.
-  Rule-based disguises at a larger scale are not worth building.
+- **Next for 1.3:** copies that are hard for the current model. The LLM rewrites tried on
+  9 December are below. Rule-based disguises at a larger scale are not worth building.
 - The pilot corpus was generated before a fix that made the name pool independent of
   `PYTHONHASHSEED`. The committed generator gives the same sample on every run, but not that
   exact sample.
@@ -292,3 +291,53 @@ python -m src.backend.benchmark scoreboard --class-eval reports/class_evaluation
 
 A corpus the baseline run did not score is now reported on its own, with no difference row,
 instead of being filtered to zero pairs.
+
+#### LLM-disguised copies (9 December): no copy signal left to learn
+
+`benchmark/generators/llm_disguises.py` asks a local model (Ollama on 127.0.0.1, so no code
+leaves the machine) to disguise real PROGpedia solutions, either **light** (as a student
+would) or **heavy** (restructure everything, but keep the algorithm). A rewrite is kept only if
+it prints the same output as its original on every example in the problem statement. Programs
+run in a container with no network, a read-only file system, no capabilities and a non-root
+user. Every pair in a class is labelled, so for each rewrite we can ask whether its original
+outranks all the other solutions to the same problem.
+
+Model choice: `gpt-oss:20b` (light thinking) kept 6 of 6 trial rewrites. `qwen3.5:9b`, with
+or without thinking, and `deepseek-coder:6.7b` kept 0 of 6: syntax errors or different
+output.
+
+The set was generated with `gpt-oss:20b`: 3 problems (the only ones with ≥ 16 Python
+solutions that pass their own examples), 16 of 18 rewrites kept, 6 minutes. It is committed as a
+test set in `tests/fixtures/llm_disguises_python`. It was scored with the
+production model:
+
+| Rewrite | n | ≥0.35 | ≥0.65 | Median | Original scores highest among same-problem solutions |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Light | 9 | 100% | 67% | 0.724 | 8/9 |
+| Heavy | 7 | 14% | 0% | 0.086 | 0/7 |
+
+- **Light rewrites are already caught**, like the rule-based ones.
+- **Heavy rewrites leave nothing for similarity to find.** No single feature ranks the
+  original first for more than 2 of the 7 (fingerprint 2, structural 1, ast 1, the rest 0). In
+  one 10-line program, an index loop became `zip()`, which is what an independent student
+  would write. On short exercises, a heavy rewrite is an independent-looking solution, so
+  training on it would only teach the model to flag innocent look-alikes.
+- **Conclusion for 1.3:** generated copies, whether rule-based or LLM-written, cannot improve the
+  similarity model. What remains are disguises no similarity tool can see on short programs,
+  which are a job for AI detection or per-student authorship checks. Only the real labelled
+  holdout could still change the similarity picture.
+- **Caveat:** 16 rewrites from 3 short problems. Heavy rewrites of longer assignments may keep
+  more structure. That is not tested here.
+
+Reproduce (GPU host, with Ollama and Docker; generation is seeded but not byte-identical
+across model builds, so the committed set is the reference):
+
+```bash
+python -m src.backend.benchmark.runners.class_evaluation_runner \
+  --student-holdout tests/fixtures/llm_disguises_python \
+  --output reports/class_evaluation/llm_disguises
+python -m src.backend.benchmark.generators.llm_disguises analyse reports/class_evaluation/llm_disguises \
+  tests/fixtures/llm_disguises_python
+# a fresh set:
+python -m src.backend.benchmark.generators.llm_disguises build --out <dir>
+```

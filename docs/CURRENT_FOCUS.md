@@ -117,8 +117,10 @@ as its UI.
 - **Generated Python copies pilot** (2026-12-08; `docs/BENCHMARK_WORK.md` § 1.3): a
   PROGpedia-based generator of labelled Python copies. Training on them changes no corpus
   beyond noise (Kaggle AUC +0.001, CI −0.001 to +0.003), because the production model
-  already catches every rule-based disguise. Not promoted. Harder copies, such as
-  self-hosted LLM rewrites, would be the next attempt.
+  already catches every rule-based disguise. Not promoted. A follow-up on 9 December
+  with local LLM rewrites found that light rewrites are caught (9/9 at review), while heavy
+  rewrites of short programs keep no copy signal (no feature ranks the original first in more
+  than 2 of 7). Generated copies cannot improve similarity. Item closed.
 - **AI detector abstains on short files** (2026-12-08, branch
   `feat/ai-short-code-abstain`): files under 15 lines (`min_scoring_lines` in
   `ai_ensemble_config.yaml`) are shown as "Too short to assess" and not scored,
