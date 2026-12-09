@@ -2480,9 +2480,13 @@ def _extract_zip(zip_path: PathLib, target_dir: PathLib) -> list[str]:
     extracted = []
     with zipfile.ZipFile(zip_path, "r") as zf:
         for member in zf.namelist():
-            if member.endswith("/"):
+            # Windows PowerShell 5.1 ``Compress-Archive`` stores ``A1\alice\main.py``.
+            # Read as one file name on Linux, it lost the student folders (one
+            # student's files were paired against each other) and dependency folders.
+            member_name = member.replace("\\", "/")
+            if member_name.endswith("/"):
                 continue
-            member_path = PathLib(member)
+            member_path = PathLib(member_name)
             if _is_archive_junk(member_path):
                 continue
             if _is_code_file(member_path.name):
@@ -11372,18 +11376,15 @@ def _course_analytics_payload(
             assignment_id = job_lookup.get(row.job_id)
             if assignment_id is None:
                 continue
-            grouped[assignment_id].append(
-                {
-                    "similarity_score": row.similarity_score,
-                    "risk_level": row.risk_level,
-                }
-            )
+            # ``similarity_results`` stores no risk level (reading one raised
+            # AttributeError, a 500); the band is derived from the score.
+            grouped[assignment_id].append({"similarity_score": row.similarity_score})
 
     assignment_rows: list[dict[str, Any]] = []
     all_pair_rows: list[dict[str, Any]] = []
-    assignments = (
-        db.query(Assignment).filter(Assignment.course_id.in_(assignment_ids)).all()
-    )
+    # Looked up by id: matching ``course_id`` against assignment ids found
+    # nothing, so a course's detail listed no assignments and zero pairs.
+    assignments = db.query(Assignment).filter(Assignment.id.in_(assignment_ids)).all()
     assignments_by_id = {a.id: a for a in assignments}
     for assignment_id in assignment_ids:
         a = assignments_by_id.get(assignment_id)
@@ -15626,6 +15627,21 @@ async def download_report_pdf(job_id: str, request: Request):
         )
 
 
+#: Leading characters that make Excel, LibreOffice and Sheets read a cell as a
+#: formula (OWASP "CSV injection").
+_CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def _csv_text_cell(value: Any) -> str:
+    """Text for a CSV cell that a spreadsheet will show rather than evaluate.
+
+    Submission names come from students' own file and folder names, so a name
+    like ``=HYPERLINK(...)`` ran as a formula when a professor opened the export.
+    """
+    text = "" if value is None else str(value)
+    return f"'{text}" if text.startswith(_CSV_FORMULA_PREFIXES) else text
+
+
 @app.get("/report/{job_id}/download-csv")
 async def download_report_csv(job_id: str, request: Request):
     """Generate and return a CSV of similarity results for a job.
@@ -15664,11 +15680,11 @@ async def download_report_csv(job_id: str, request: Request):
         features = r.get("features", {})
         writer.writerow(
             [
-                r.get("file_a", ""),
-                r.get("file_b", ""),
+                _csv_text_cell(r.get("file_a", "")),
+                _csv_text_cell(r.get("file_b", "")),
                 round(r.get("score", 0), 4),
-                r.get("risk_level", ""),
-                r.get("review_status", ""),
+                _csv_text_cell(r.get("risk_level", "")),
+                _csv_text_cell(r.get("review_status", "")),
                 round(features.get("ast", 0), 4),
                 round(features.get("fingerprint", 0), 4),
                 round(features.get("embedding", 0), 4),

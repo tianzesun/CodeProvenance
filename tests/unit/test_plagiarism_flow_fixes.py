@@ -277,3 +277,29 @@ def test_stored_source_fallback_decodes_like_the_upload(monkeypatch, tmp_path) -
     sources = server._read_job_submission_sources("job-x", subs)
 
     assert sources == {"a.py": source, "b.py": source}
+
+
+def test_backslash_zip_paths_keep_student_folders(tmp_path) -> None:
+    """Windows PowerShell 5.1 ``Compress-Archive`` writes ``A1\\alice\\main.py``.
+
+    On Linux those names were one file name each, so the student folders were
+    lost: each student's files became separate submissions paired against each
+    other, and dependency folders inside them were not skipped.
+    """
+    archive = tmp_path / "upload.zip"
+    with zipfile.ZipFile(archive, "w") as zf:
+        zf.writestr("A1\\alice\\main.py", CODE)
+        zf.writestr("A1\\alice\\util.py", "def helper():\n    return 1\n")
+        zf.writestr("A1\\bob\\main.py", "def solve():\n    return 'bob'\n")
+        zf.writestr("A1\\bob\\venv\\Lib\\site-packages\\pkg\\m.py", CODE)
+    out = tmp_path / "out"
+    out.mkdir()
+
+    extracted = server._extract_zip(archive, out)
+
+    assert sorted(p.replace(str(out), "") for p in extracted) == [
+        "/A1/alice/main.py",
+        "/A1/alice/util.py",
+        "/A1/bob/main.py",
+    ]
+    assert sorted(server._read_files_from_dir(out)) == ["alice.py", "bob.py"]
