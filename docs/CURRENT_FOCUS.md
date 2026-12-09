@@ -128,6 +128,13 @@ as its UI.
   0.70 / 0.50 / 0.40) with 21 of 174 files skipped. AI caught at 0.70 drops from
   2.2% to 1.6%. This is an honesty fix, not an accuracy fix; LeetCode-style
   code is still inverted above 15 lines.
+- **Binoculars with small code-model pairs: not shipped** (2026-12-09, offline;
+  `docs/AI_DETECTOR_VS_TURNITIN.md` § Binoculars with small code-model pairs).
+  deepseek-coder-1.3b and Qwen2.5-Coder-1.5B pairs rank AI far better than
+  production on CoDet-M4 files of 15+ lines (0.84 vs 0.588, gain CI about +0.19
+  to +0.31, on every source) but flag 51–62% of Kaggle students at 0.70.
+  Pre-LLM PROGpedia student code looks human to it, so the labelled classroom
+  holdout decides whether a high-precision flag is worth building.
 
 ## Current Active Areas
 
