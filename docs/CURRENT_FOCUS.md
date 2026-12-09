@@ -142,6 +142,11 @@ as its UI.
   exported nothing. It now also reads the results-page statuses (Confirmed = copy,
   Dismissed = clean), checked against the vivas. An integration test covers the path from
   upload to export. No schema change was needed.
+- **Spot checks** (2026-12-09): each analysis marks 5 random pairs from just below the flag
+  threshold (the 0.20 under it) for review, so pilot reviews can show what the threshold misses.
+  They are chosen from the job id and its scores (`engines/scoring/spot_checks.py`), so nothing
+  is stored. They show on the results page with a badge and a status filter, and the export tags
+  each one with its inclusion probability.
 
 ## Current Active Areas
 

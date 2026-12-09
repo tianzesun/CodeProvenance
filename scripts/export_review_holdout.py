@@ -35,10 +35,17 @@ Every other reviewed pair is left out and counted. Every submission of the
 analysis is exported, labelled or not, because the runner scores the whole
 class.
 
+Spot checks: each analysis marks a few pairs just below the flag threshold, chosen
+at random, for review (``engines/scoring/spot_checks.py``). A reviewed spot check is
+labelled like any other pair, and its notes add ``sample:spot_check;p=<probability>``,
+its chance of being chosen, so what reviewers found there can be weighted up to the
+whole window below the threshold.
+
 Limits:
 
-* Only pairs the product flagged get reviewed, so copies it missed never appear
-  here. Recall measured on this export is recall among flagged pairs only.
+* Apart from spot checks, only pairs the product flagged get reviewed, so copies
+  it scored lower never appear. Recall measured on the other pairs is recall among
+  flagged pairs only.
 * File names are replaced by ``submissionNNN``, and the review rationale and
   viva notes are not exported. **The code itself is not scrubbed**: names,
   student numbers and emails in comments stay. Work through the anonymisation
@@ -100,6 +107,9 @@ class ExportedClass:
     files: dict[str, str]
     rows: list[tuple[str, str, int, str]]
     skipped: Counter[str] = field(default_factory=Counter)
+    #: Spot-check pairs the analysis marked, and how many of them got a label.
+    spot_checks: int = 0
+    spot_checks_labelled: int = 0
 
 
 #: Which way each results-page status points: 1 towards a copy, 0 towards clean.
@@ -226,6 +236,7 @@ def build_class(
     reviews: list[PairReviewRow],
     vivas: dict[str, str],
     statuses: dict[tuple[str, str], str] | None = None,
+    sampled: dict[tuple[str, str], float] | None = None,
 ) -> ExportedClass:
     """Build one assignment folder's contents from an analysis.
 
@@ -236,6 +247,8 @@ def build_class(
         vivas: Submission name to its recorded viva outcome.
         statuses: Results-page review status by pair, keyed ``(min, max)`` of
             the two submission names (``pair_statuses``).
+        sampled: Spot-check pairs, same keys, with each one's inclusion
+            probability (``engines.scoring.spot_checks``).
 
     Returns:
         The pseudonymised files, the labelled ``pairs.csv`` rows, and counts of
@@ -252,6 +265,8 @@ def build_class(
         )
         for r in reviews
     }
+    sampled = sampled or {}
+    exported.spot_checks = len(sampled)
     decided = {
         pair: status
         for pair, status in (statuses or {}).items()
@@ -267,6 +282,9 @@ def build_class(
         if label is None:
             exported.skipped[reason] += 1
             continue
+        if (a, b) in sampled:
+            reason += f";sample:spot_check;p={sampled[(a, b)]:.6f}"
+            exported.spot_checks_labelled += 1
         exported.rows.append((mapping[a], mapping[b], label, reason))
     exported.rows.sort()
     return exported
@@ -355,7 +373,12 @@ def load_class(db: object, job_id: str) -> ExportedClass | None:
     Returns:
         The class to write, or ``None`` when the analysis does not exist.
     """
-    from src.backend.api.server import _get_job, _read_job_submission_sources
+    from src.backend.api.server import (
+        _coerce_float,
+        _get_job,
+        _read_job_submission_sources,
+    )
+    from src.backend.engines.scoring.spot_checks import spot_checks
     from src.backend.models.database import (
         Job,
         PairReview,
@@ -383,7 +406,8 @@ def load_class(db: object, job_id: str) -> ExportedClass | None:
     )
     # The results page saves each status to similarity_results and to the job's
     # stored results; the stored results cover pairs whose row was never written.
-    stored = (_get_job(job_id) or {}).get("results") or []
+    job = _get_job(job_id) or {}
+    stored = job.get("results") or []
     statuses = pair_statuses(
         [
             (r.get("file_a"), r.get("file_b"), r.get("review_status"))
@@ -410,6 +434,7 @@ def load_class(db: object, job_id: str) -> ExportedClass | None:
         latest_reviews([tuple(r) for r in review_rows]),
         vivas,
         statuses,
+        spot_checks(job_id, stored, _coerce_float(job.get("threshold"), 0.5)),
     )
 
 
@@ -450,6 +475,10 @@ def main() -> int:
             f"{item.name}: {len(item.files)} submissions, "
             f"{labels[1]} copies, {labels[0]} clean pairs"
         )
+        if item.spot_checks:
+            print(
+                f"  spot checks: {item.spot_checks_labelled} of {item.spot_checks} labelled"
+            )
         for reason, count in sorted(item.skipped.items()):
             print(f"  left out {count}: {reason}")
         if not item.rows:
