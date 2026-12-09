@@ -11376,18 +11376,15 @@ def _course_analytics_payload(
             assignment_id = job_lookup.get(row.job_id)
             if assignment_id is None:
                 continue
-            grouped[assignment_id].append(
-                {
-                    "similarity_score": row.similarity_score,
-                    "risk_level": row.risk_level,
-                }
-            )
+            # ``similarity_results`` stores no risk level (reading one raised
+            # AttributeError, a 500); the band is derived from the score.
+            grouped[assignment_id].append({"similarity_score": row.similarity_score})
 
     assignment_rows: list[dict[str, Any]] = []
     all_pair_rows: list[dict[str, Any]] = []
-    assignments = (
-        db.query(Assignment).filter(Assignment.course_id.in_(assignment_ids)).all()
-    )
+    # Looked up by id: matching ``course_id`` against assignment ids found
+    # nothing, so a course's detail listed no assignments and zero pairs.
+    assignments = db.query(Assignment).filter(Assignment.id.in_(assignment_ids)).all()
     assignments_by_id = {a.id: a for a in assignments}
     for assignment_id in assignment_ids:
         a = assignments_by_id.get(assignment_id)
