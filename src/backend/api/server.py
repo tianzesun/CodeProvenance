@@ -15627,6 +15627,21 @@ async def download_report_pdf(job_id: str, request: Request):
         )
 
 
+#: Leading characters that make Excel, LibreOffice and Sheets read a cell as a
+#: formula (OWASP "CSV injection").
+_CSV_FORMULA_PREFIXES = ("=", "+", "-", "@", "\t", "\r")
+
+
+def _csv_text_cell(value: Any) -> str:
+    """Text for a CSV cell that a spreadsheet will show rather than evaluate.
+
+    Submission names come from students' own file and folder names, so a name
+    like ``=HYPERLINK(...)`` ran as a formula when a professor opened the export.
+    """
+    text = "" if value is None else str(value)
+    return f"'{text}" if text.startswith(_CSV_FORMULA_PREFIXES) else text
+
+
 @app.get("/report/{job_id}/download-csv")
 async def download_report_csv(job_id: str, request: Request):
     """Generate and return a CSV of similarity results for a job.
@@ -15665,11 +15680,11 @@ async def download_report_csv(job_id: str, request: Request):
         features = r.get("features", {})
         writer.writerow(
             [
-                r.get("file_a", ""),
-                r.get("file_b", ""),
+                _csv_text_cell(r.get("file_a", "")),
+                _csv_text_cell(r.get("file_b", "")),
                 round(r.get("score", 0), 4),
-                r.get("risk_level", ""),
-                r.get("review_status", ""),
+                _csv_text_cell(r.get("risk_level", "")),
+                _csv_text_cell(r.get("review_status", "")),
                 round(features.get("ast", 0), 4),
                 round(features.get("fingerprint", 0), 4),
                 round(features.get("embedding", 0), 4),

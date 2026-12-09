@@ -103,3 +103,42 @@ def test_csv_export_shows_decisions_made_after_an_earlier_download(
     second = client.get(f"/report/{job_id}/download-csv")
     assert second.status_code == 200, second.text
     assert "confirmed" in second.text
+
+
+def test_csv_export_neutralises_spreadsheet_formulas_in_file_names(
+    monkeypatch, tmp_path
+) -> None:
+    # Submission names come from students' own folder and file names. A name
+    # starting with "=", "+", "-" or "@" ran as a formula when a professor
+    # opened the export in Excel or Sheets.
+    import csv
+    import io
+
+    monkeypatch.setattr(server, "REPORTS_DIR", tmp_path)
+    monkeypatch.setattr(server, "_jobs", {})
+    monkeypatch.setattr(server, "_persist_report_record", lambda *a, **k: None)
+    job_id = str(uuid.uuid4())
+    server._jobs[job_id] = {
+        "id": job_id,
+        "status": "completed",
+        "threshold": 0.5,
+        "owner_user_id": USER["id"],
+        "results": [
+            {"file_a": '=HYPERLINK("x","y").py', "file_b": "@sum.py", "score": 0.9},
+            {"file_a": "+a.py", "file_b": "-b.py", "score": 0.4},
+            {"file_a": "plain.py", "file_b": "other.py", "score": 0.1},
+        ],
+    }
+    server._persist_job(job_id)
+    client = _client(monkeypatch)
+
+    response = client.get(f"/report/{job_id}/download-csv")
+    assert response.status_code == 200, response.text
+
+    rows = list(csv.reader(io.StringIO(response.text)))[1:]
+    names = [(row[0], row[1]) for row in rows]
+    assert ("'=HYPERLINK(\"x\",\"y\").py", "'@sum.py") in names
+    assert ("'+a.py", "'-b.py") in names
+    assert ("plain.py", "other.py") in names
+    # Scores stay numbers.
+    assert {row[2] for row in rows} == {"0.9", "0.4", "0.1"}
