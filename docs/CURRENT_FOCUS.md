@@ -1,4 +1,4 @@
-# Current Focus (updated 24 November 2026)
+# Current Focus (updated 9 December 2026)
 
 **CURRENT MODE: Detection Honesty & Pilot Readiness** (post-case-loop phase)
 
@@ -170,12 +170,16 @@ as its UI.
    start it on request.
 4. **Pilot go/no-go** (`docs/PILOT_RUNBOOK.md` § 1 and § 7): Information Risk
    Assessment and data-steward sign-off, load test at the largest pilot class,
-   restore test. Approvals are user-side.
-5. **Coverage feature fix + retrain** (`docs/OVERNIGHT_REPORT.md` § Held back):
-   `#` comments still zero the `coverage` feature. The patch is ready but makes
-   Kaggle AUC worse without a retrain (0.880 → 0.867), so it ships only together
-   with a learned-fusion retrain on the GPU host, followed by the ConPlag and
-   Kaggle class evaluations.
+   restore test. Approvals are user-side. Two decisions from PRs #73/#74 are also
+   open: whether ~5 spot checks per analysis is an acceptable instructor workload,
+   and whether the IRA covers exporting reviewed student work. Don't run the
+   review export on real data until both are settled.
+5. **Coverage feature fix: rejected** (`docs/OVERNIGHT_REPORT.md` § Held back):
+   `#` comments still zero the `coverage` feature, but the patch was retrained and
+   measured on 2026-11-23 against an unpatched control retrain and lost on both
+   corpora (Kaggle 0.872 vs 0.884, ConPlag 0.738 vs 0.741). Only the display fix
+   (PR #52) stands; don't re-propose the patch. The remaining harm is the legacy
+   fusion hard gate vetoing at coverage 0, which could be fixed separately.
 6. **Production calibrator file** (follow-up to PR #58): if the pilot host has
    `src/backend/.calibrator.pkl`, it was written before retraining became
    admin-only, so any signed-in user could have made it. Delete it unless its
