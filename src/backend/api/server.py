@@ -560,6 +560,8 @@ def _normalize_engine_weights(raw: Any) -> dict[str, float]:
 _jobs: dict[str, dict[str, Any]] = {}
 JOB_METADATA_FILENAME = "job.json"
 REVIEW_STATUSES = {"unreviewed", "needs_review", "confirmed", "dismissed", "escalated"}
+#: Why a pair is held at the review score (BatchDetectionService._scored).
+REVIEW_HOLDS = {"short_files", "shared_code"}
 VIVA_OUTCOMES = {
     "authorship_confirmed",
     "concerns_unresolved",
@@ -4028,6 +4030,10 @@ def _normalize_result(result: dict[str, Any]) -> dict[str, Any]:
         normalized["review_status"] = result["review_status"]
     if isinstance(result.get("review_notes"), str):
         normalized["review_notes"] = result["review_notes"]
+    # Why a pair is held at the review score. Dropped here too, so the results
+    # page never showed the "Held at review" badge or its reason.
+    if result.get("review_hold") in REVIEW_HOLDS:
+        normalized["review_hold"] = result["review_hold"]
     return normalized
 
 
