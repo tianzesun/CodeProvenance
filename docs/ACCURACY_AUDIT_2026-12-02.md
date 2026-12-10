@@ -198,7 +198,7 @@ threshold or model artifact changes.
 | `AIDetectionResult.risk_level` starts Medium at 0.45, while the FP baseline, dossier and pages use 0.40. | Band change: gated on the holdout. | Align it to 0.40 when the bands are reviewed on the holdout, not before. |
 | **Small classes fail the whole job on one bad pair** (new). Up to 10 pairs run sequentially, and an exception there still fails the analysis, while the parallel path now completes and lists the pair. | Changes what a professor sees for a failure (completed with a note instead of failed). | Make the sequential path record failures the same way. It is a small change once that behaviour is agreed. |
 | Docs: the CoDet-M4 bootstrap / length-ramp figures have no committed script. The 25 Oct Kaggle table in `BENCHMARK_WORK.md` matches no local report (local runs give 0.880 / 2.58% / 93.9%). | No report from 25 Oct exists locally, so the right figures can't be checked from artifacts. | Commit the CoDet-M4 script with the next AI-holdout run. Replace the 25 Oct row with a current run that has its report ID, as § 1a does. |
-| `engines/scoring/feature_extractor.py` is an unused copy of the feature extractor (new); nothing imports it. | Out of scope for an accuracy fix. | Delete it in a clean-up change so fixes stop landing in only one copy. |
+| ~~`engines/scoring/feature_extractor.py` is an unused copy of the feature extractor (new); nothing imports it.~~ | Out of scope for an accuracy fix. | **Done 2026-12-10:** deleted. |
 
 ## Reproduce
 
