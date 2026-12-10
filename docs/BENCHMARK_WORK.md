@@ -341,3 +341,34 @@ python -m src.backend.benchmark.generators.llm_disguises analyse reports/class_e
 # a fresh set:
 python -m src.backend.benchmark.generators.llm_disguises build --out <dir>
 ```
+
+### AI-authorship training data generator (step 3, started 9 December)
+
+`benchmark/generators/ai_solutions.py` builds labelled AI-vs-human Python for the AI
+classifier from PROGpedia: the human side is each student's latest accepted solution (as
+submitted, pre-LLM), the AI side is generated locally by open instruct models from the
+problem statement with four prompt styles (plain, student, beginner, code-only) and three
+temperatures, with generator, prompt, temperature and seed recorded per file. Lightly
+edited copies (comments stripped, identifiers renamed, reformatted) are a separate,
+labelled `variant`. Only parseable files of 15+ lines are kept; `problem_id` lets
+`train_classifier` split by problem. Output goes outside the repo.
+
+Limits found on the first night: only 16 PROGpedia problems have statements and 7 have
+human Python solutions, so a problem-grouped split is coarse; the shared T4 only fits
+1.3–1.5B instruct models (Qwen2.5-Coder-1.5B-Instruct, deepseek-coder-1.3b-instruct).
+The same light edits can be applied to the human files (`--human-variants`, default
+`nocomments`; `--human-only` writes the human side without loading a model), so an edit is
+not by itself a sign of AI.
+
+**Retrain result (9–10 December): small CoDet-M4 gain, fails the student false-positive
+gate, not promoted.** Trained on the AIGCodeSet grouped training fold plus this data, the
+classifier lifts CoDet-M4 AUC on files of 15+ lines from 0.588 to 0.625 (+0.037, 95% CI
++0.022 to +0.053, mostly LeetCode and 15–40 lines) and holds the AIGCodeSet holdout (0.605),
+but flags 6.9% of Kaggle students at 0.40 (limit 6.0%; production 5.2%). Full tables and
+commands: `docs/AI_DETECTOR_VS_TURNITIN.md` § Assignment-style training data.
+
+```bash
+python -m src.backend.benchmark.generators.ai_solutions --progpedia data/datasets/progpedia \
+  --out <artifacts>/ai_solutions \
+  --models Qwen/Qwen2.5-Coder-1.5B-Instruct deepseek-ai/deepseek-coder-1.3b-instruct
+```
