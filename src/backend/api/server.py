@@ -103,6 +103,7 @@ from src.backend.application.services.similarity_cohort import (
     CohortContext,
     annotate_results,
 )
+from src.backend.engines.similarity.fp_baseline import similarity_bands_payload
 from src.backend.config.database import SessionLocal
 from src.backend.infrastructure.institution_membership import (
     DEFAULT_INSTITUTION_NAME,
@@ -10381,7 +10382,12 @@ async def get_job_queue(request: Request, limit: int = 20):
 @app.get("/api/jobs/{job_id}")
 async def get_job_status(job_id: str, request: Request):
     job = _require_job_access(job_id, request)
-    return JSONResponse(content=_with_spot_checks(job))
+    # The bands every pair's ``risk_level`` was assigned from, and the share of
+    # innocent pairs measured in each. Attached here rather than stored, so a
+    # job loaded from disk, the cache or the database always carries the live
+    # values and the results page never needs cut-offs of its own.
+    payload = {**_with_spot_checks(job), "similarity_bands": similarity_bands_payload()}
+    return JSONResponse(content=payload)
 
 
 @app.post("/api/jobs/{job_id}/cancel")
