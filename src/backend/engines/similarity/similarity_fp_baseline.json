@@ -6,7 +6,7 @@
   "reference_doc": "docs/BENCHMARK_WORK.md",
   "corpus": {
     "name": "conplag",
-    "description": "ConPlag: human-annotated pairs of Java contest solutions",
+    "description": "ConPlag, human-annotated pairs of Java contest solutions",
     "copies": 251,
     "innocent": 660
   },
