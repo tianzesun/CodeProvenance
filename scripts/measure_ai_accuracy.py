@@ -146,6 +146,12 @@ def main() -> int:
         "fusion strategy, so dumping once lets fusion variants be A/B "
         "compared offline without re-running inference.",
     )
+    parser.add_argument(
+        "--classifier-dir",
+        default=None,
+        help="Load the ML classifier from this directory instead of the shipped "
+        "models/ (for measuring a retrained candidate offline).",
+    )
     args = parser.parse_args()
 
     datasets = Path(args.datasets)
@@ -165,6 +171,12 @@ def main() -> int:
             file=sys.stderr,
         )
         return 1
+
+    if args.classifier_dir:
+        import src.backend.engines.ai.classifier as classifier_module
+
+        classifier_module.DEFAULT_MODEL_DIR = Path(args.classifier_dir).resolve()
+        print(f"classifier dir: {classifier_module.DEFAULT_MODEL_DIR}", file=sys.stderr)
 
     from src.backend.engines.ai.orchestrator import AIDetectionOrchestrator
 
