@@ -116,6 +116,12 @@ const BANDS = {
   review: { label: 'Review', order: 2, tone: 'bg-amber-50 text-amber-800 border-amber-200', text: 'text-amber-700 dark:text-amber-400' },
   low: { label: 'Low', order: 3, tone: 'bg-slate-100 text-slate-600 border-slate-200', text: 'text-slate-600 dark:text-slate-400' },
 };
+const DETAIL_TABS = [
+  { id: 'signals', label: 'Evidence Signals' },
+  { id: 'blocks', label: 'Evidence Blocks' },
+  { id: 'code', label: 'Side-by-side' },
+];
+
 const RISK_LEVEL_BANDS = { CRITICAL: 'critical', HIGH: 'high', MEDIUM: 'review', LOW: 'low' };
 
 function bandCutoffs(job) {
@@ -790,6 +796,24 @@ export default function ResultsPage() {
     window.scrollTo({ top: 0 });
   };
 
+  // Arrow keys, Home and End move between the detail tabs and select the one they land on.
+  const onTabKeyDown = (event) => {
+    const ids = DETAIL_TABS.map((tab) => tab.id);
+    const index = ids.indexOf(detailTab);
+    const next = {
+      ArrowRight: (index + 1) % ids.length,
+      ArrowLeft: (index - 1 + ids.length) % ids.length,
+      Home: 0,
+      End: ids.length - 1,
+    }[event.key];
+    if (next === undefined) return;
+    event.preventDefault();
+    // Left/Right also page between pairs; inside the tablist they belong to the tabs.
+    event.stopPropagation();
+    setDetailTab(ids[next]);
+    document.getElementById(`pair-tab-${ids[next]}`)?.focus();
+  };
+
   const closeDrawer = () => {
     setDrawerOpen(false);
     setFrozenOrder(null);
@@ -904,7 +928,8 @@ export default function ResultsPage() {
       const target = e.target as HTMLElement;
       const tag = target?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) return;
-      if (pendingConfirm) return;
+      // A dialog owns the keyboard while it is open (the share dialog used to let J/K change the pair behind it).
+      if (pendingConfirm || shareOpen) return;
       if (e.key === 'Escape') {
         // Close the Reports menu first, then the pair.
         if (reportsOpen) setReportsOpen(false);
@@ -919,7 +944,7 @@ export default function ResultsPage() {
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [drawerOpen, navigatePair, reportsOpen, pendingConfirm]);
+  }, [drawerOpen, navigatePair, reportsOpen, pendingConfirm, shareOpen]);
 
   if (loading) {
     return (
@@ -1598,32 +1623,43 @@ export default function ResultsPage() {
                 )}
               </div>
 
-              {/* Row 2: section tabs */}
-              <div className="flex gap-1 overflow-x-auto border-b border-slate-200 px-3 dark:border-slate-800">
-                {[
-                  { id: 'signals', label: 'Evidence Signals', count: evidenceSignals.length },
-                  { id: 'blocks', label: 'Evidence Blocks', count: activeResult?.matching_blocks?.length || 0 },
-                  { id: 'code', label: 'Side-by-side', count: null },
-                ].map((tab) => {
+              {/* Row 2: section tabs. A real tablist: one tab stop, arrow keys move between tabs (they were three
+                  toggle buttons, announced as such, with no link to the content they switch). */}
+              <div
+                role="tablist"
+                aria-label="Pair evidence"
+                className="flex gap-1 overflow-x-auto border-b border-slate-200 px-3 dark:border-slate-800"
+              >
+                {DETAIL_TABS.map((tab) => {
                   const isActive = detailTab === tab.id;
+                  const count = tab.id === 'signals'
+                    ? evidenceSignals.length
+                    : tab.id === 'blocks'
+                      ? activeResult?.matching_blocks?.length || 0
+                      : null;
                   return (
                     <button
                       key={tab.id}
+                      id={`pair-tab-${tab.id}`}
                       type="button"
-                      aria-pressed={detailTab === tab.id}
+                      role="tab"
+                      aria-selected={isActive}
+                      aria-controls="pair-tabpanel"
+                      tabIndex={isActive ? 0 : -1}
                       onClick={() => setDetailTab(tab.id)}
+                      onKeyDown={onTabKeyDown}
                       className={`flex items-center gap-1.5 border-b-2 px-3 py-2.5 text-sm font-medium transition ${isActive
                           ? 'border-blue-600 text-blue-700 dark:border-blue-400 dark:text-blue-300'
                           : 'border-transparent text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
                         }`}
                     >
                       {tab.label}
-                      {tab.count !== null && (
+                      {count !== null && (
                         <span className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${isActive
                             ? 'bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300'
                             : 'bg-slate-100 text-slate-500 dark:bg-slate-800 dark:text-slate-400'
                           }`}>
-                          {tab.count}
+                          {count}
                         </span>
                       )}
                     </button>
@@ -1632,6 +1668,12 @@ export default function ResultsPage() {
               </div>
             </Card>
 
+            <div
+              role="tabpanel"
+              id="pair-tabpanel"
+              aria-labelledby={`pair-tab-${detailTab}`}
+              className="space-y-4"
+            >
             {detailTab === 'signals' && (
               <div>
                 <Card className="overflow-hidden">
@@ -1827,6 +1869,7 @@ export default function ResultsPage() {
                 )}
               </>
             )}
+            </div>
 
             <div className="text-center text-[11px] text-slate-500 dark:text-slate-400">
               Changes update the pair status immediately. Use the tabs above to inspect signals, blocks, and source.
