@@ -155,6 +155,23 @@ def test_write_human_drops_short_files_and_student_ids(tmp_path: Path):
     assert "90001" not in record["file"]
 
 
+def test_write_human_variants_are_labelled_human_and_skip_no_ops(tmp_path: Path):
+    progpedia = tmp_path / "progpedia"
+    no_comments = gen.strip_comments(LONG_SOLUTION)
+    for student, code in (("90001_00001", LONG_SOLUTION), ("90002_00001", no_comments)):
+        target = progpedia / "00000099" / "ACCEPTED" / student / "solution.py"
+        target.parent.mkdir(parents=True)
+        target.write_text(code)
+    writer = gen.Writer(tmp_path / "out")
+    # Two originals plus one edited copy: the second file has no comments to strip.
+    assert gen.write_human(writer, progpedia, variants=("nocomments",)) == 3
+    edited = [r for r in writer.records if r["variant"] == "nocomments"]
+    assert len(edited) == 1
+    assert edited[0]["label"] == 0 and edited[0]["parent"].endswith(".py")
+    text = (writer.data / "human" / edited[0]["file"]).read_text()
+    assert "#" not in text and gen.keep(text)
+
+
 def test_short_model_tag():
     assert (
         gen.short_model("Qwen/Qwen2.5-Coder-1.5B-Instruct")

@@ -46,7 +46,7 @@ import json
 import random
 import re
 import tokenize
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -272,21 +272,42 @@ class Writer:
         return True
 
 
-def write_human(writer: Writer, progpedia: Path) -> int:
-    """Copy each student's latest accepted Python solution of ``MIN_LINES``+ lines."""
+def write_human(
+    writer: Writer,
+    progpedia: Path,
+    variants: Sequence[str] = (),
+    pool: list[str] | None = None,
+    seed: int = 0,
+) -> int:
+    """Copy each student's latest accepted Python solution of ``MIN_LINES``+ lines.
+
+    ``variants`` applies the same light edits as the AI side to the human files, so
+    an edit (for example, no comments) is not by itself a sign of AI. An edited copy
+    is written only when it differs from the original and is still kept.
+    """
     added = 0
+    rng = random.Random(seed)
     for problem, solutions in load_python_solutions(progpedia).items():
         for index, (_student, code) in enumerate(solutions):
             if not keep(code):
                 continue
             # Student ids are not carried into file names or records.
-            filename = f"pp{problem}__human__{index:04d}.py"
-            added += writer.add(
-                0,
-                filename,
-                code,
-                {"problem_id": problem, "llm": "HUMAN", "variant": "original"},
-            )
+            stem = f"pp{problem}__human__{index:04d}"
+            base = {"problem_id": problem, "llm": "HUMAN"}
+            added += writer.add(0, f"{stem}.py", code, {**base, "variant": "original"})
+            for variant in variants:
+                try:
+                    edited = make_variant(code, variant, pool or [], rng)
+                except (SyntaxError, ValueError, tokenize.TokenError):
+                    continue
+                if edited == code or not keep(edited):
+                    continue
+                added += writer.add(
+                    0,
+                    f"{stem}__{variant}.py",
+                    edited,
+                    {**base, "variant": variant, "parent": f"{stem}.py"},
+                )
     return added
 
 
@@ -466,22 +487,36 @@ def main() -> None:
     parser.add_argument(
         "--problems", nargs="*", default=None, help="restrict to these problem ids"
     )
+    parser.add_argument(
+        "--human-variants",
+        nargs="*",
+        choices=list(VARIANTS),
+        default=["nocomments"],
+        help="light edits also applied to the human files (default: nocomments)",
+    )
+    parser.add_argument(
+        "--human-only",
+        action="store_true",
+        help="write the human files (and their variants) without generating",
+    )
     args = parser.parse_args()
     if str(args.out.resolve()).startswith(str(Path("data/datasets").resolve())):
         raise SystemExit("write generated data outside data/datasets (it is read-only)")
 
     writer = Writer(args.out)
-    humans = write_human(writer, args.progpedia)
-    statements = load_statements(args.progpedia)
-    problems = args.problems or list(statements)
     human_codes = [
         code
         for solutions in load_python_solutions(args.progpedia).values()
         for _, code in solutions
     ]
     pool = harvest_names(human_codes)
+    humans = write_human(writer, args.progpedia, args.human_variants, pool)
+    statements = load_statements(args.progpedia)
+    problems = args.problems or list(statements)
     jobs = plan_jobs(args.models, problems, args.styles, args.temperatures, args.seeds)
     print(f"{humans} human files added; {len(jobs)} generation jobs", flush=True)
+    if args.human_only:
+        return
     stats = write_ai(
         writer,
         jobs,
@@ -501,6 +536,7 @@ def main() -> None:
                 "temperatures": args.temperatures,
                 "seeds": args.seeds,
                 "variants": list(VARIANTS),
+                "human_variants": args.human_variants,
                 "last_run": stats,
             },
             indent=2,
