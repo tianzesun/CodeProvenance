@@ -212,7 +212,8 @@ as its UI.
    - Gated on the holdout: the structure floor (0.82 / 0.88) and `risk_level` starting
      Medium at 0.45 instead of 0.40.
    - No decision needed: map highlighted lines back to the original source after
-     shared-code removal; delete the unused `engines/scoring/feature_extractor.py`.
+     shared-code removal. (The unused `engines/scoring/feature_extractor.py` copy was
+     deleted on 2026-12-10.)
    - Unmeasured: the chunked path for files over 10k lines needs its own evaluation set.
      Unsourced docs figures: the CoDet-M4 script isn't committed, and the 25 Oct Kaggle row
      matches no local report.
