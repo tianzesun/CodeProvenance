@@ -32,7 +32,7 @@ def _canvas_style_zip() -> bytes:
     with zipfile.ZipFile(buffer, "w") as zf:
         zf.writestr("alice/main.py", CODE)
         zf.writestr("bob/main.py", CODE.replace("values", "items"))
-        zf.writestr("carol/main.cc", "int main() { return 0; }\n")
+        zf.writestr("carol/main.mjs", "export const x = 1;\n")
         zf.writestr("dan/work.ipynb", "{}")
         zf.writestr("erin_submission.zip", inner.getvalue())
         zf.writestr("__MACOSX/alice/._main.py", b"\x00\x05")
@@ -41,7 +41,7 @@ def _canvas_style_zip() -> bytes:
 
 
 EXPECTED_SKIPPED = [
-    {"path": "carol/main.cc", "reason": "unsupported_type"},
+    {"path": "carol/main.mjs", "reason": "unsupported_type"},
     {"path": "dan/work.ipynb", "reason": "unsupported_type"},
     {"path": "erin_submission.zip", "reason": "nested_archive"},
 ]
@@ -114,7 +114,7 @@ def test_file_upload_records_non_code_files(monkeypatch, tmp_path) -> None:
         files=[
             ("files", ("a.py", CODE, "text/x-python")),
             ("files", ("b.py", CODE, "text/x-python")),
-            ("files", ("c.cxx", "int main() {}\n", "text/plain")),
+            ("files", ("c.mjs", "export const x = 1;\n", "text/javascript")),
         ],
         data={"course_name": "Demo", "assignment_name": "A1"},
     )
@@ -122,14 +122,14 @@ def test_file_upload_records_non_code_files(monkeypatch, tmp_path) -> None:
     assert response.status_code == 200, response.text
     assert server._jobs[response.json()["job_id"]]["skipped_files"] == {
         "count": 1,
-        "files": [{"path": "c.cxx", "reason": "unsupported_type"}],
+        "files": [{"path": "c.mjs", "reason": "unsupported_type"}],
     }
 
 
 def test_analysis_rebuild_keeps_the_skipped_files(monkeypatch, tmp_path) -> None:
     """The analysis rebuilds the job dict; the upload's skipped list must survive it."""
     job_id = "skipped-files-job"
-    recorded = {"count": 1, "files": [{"path": "x.cc", "reason": "unsupported_type"}]}
+    recorded = {"count": 1, "files": [{"path": "x.mjs", "reason": "unsupported_type"}]}
     monkeypatch.setattr(server, "_jobs", {job_id: {"skipped_files": recorded}})
     monkeypatch.setattr(server, "_persist_job", lambda *_: None)
     monkeypatch.setattr(server, "_update_job_status_in_db", lambda *_: None)
