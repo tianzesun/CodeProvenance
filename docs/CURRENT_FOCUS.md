@@ -154,6 +154,17 @@ as its UI.
   is stored. They show on the results page with a badge and a status filter, and the export tags
   each one with its inclusion probability.
 
+- **Accuracy audit follow-ups** (PR #79, merged 2026-12-10;
+  `docs/ACCURACY_AUDIT_2026-12-02.md` § 6.1). No score, band or model change:
+  - A pair that fails during a parallel comparison is listed (`failed_pairs`, with an
+    error ID that matches the server log) instead of disappearing from the results.
+  - Uploaded files that aren't compared (nested zips, unsupported types such as `.mjs` and
+    `.ipynb`) are named on the job and the results page (`skipped_files`).
+  - The benchmark turns embeddings off for its own run only (`embedding_runtime_override`),
+    so a live analysis running at the same time keeps its embedding score.
+  - Docs: Kaggle is out of sample for the shipped similarity model (trained on IR-Plag and
+    ConPlag only).
+
 ## Current Active Areas
 
 1. **Student-code holdout (the #1 ceiling-raiser)** — tooling is DONE
@@ -186,6 +197,25 @@ as its UI.
    `src/backend/.calibrator.pkl`, it was written before retraining became
    admin-only, so any signed-in user could have made it. Delete it unless its
    origin is known. This is an operations step, not a code change.
+
+7. **Open audit items** (`docs/ACCURACY_AUDIT_2026-12-02.md` § 6.2). Most change scores,
+   so each waits for the step named in its recommendation, not a standalone fix:
+   - Next AI classifier retrain: the perplexity tail chunk (3 trailing blank lines can drop
+     a file out of the high band). Next AI-heuristic change: triple-quoted strings counted
+     as docstrings.
+   - Next learned-fusion retrain: impute a missing embedding instead of using 0.0 or the
+     token score.
+   - Product decisions: whether workspace settings may change the embedding runtime;
+     deleting the `shared_code` hold, which never fires; the exact-match override firing
+     on non-exact pairs; small classes (up to 10 pairs, run sequentially) still failing
+     the whole job on one bad pair.
+   - Gated on the holdout: the structure floor (0.82 / 0.88) and `risk_level` starting
+     Medium at 0.45 instead of 0.40.
+   - No decision needed: map highlighted lines back to the original source after
+     shared-code removal; delete the unused `engines/scoring/feature_extractor.py`.
+   - Unmeasured: the chunked path for files over 10k lines needs its own evaluation set.
+     Unsourced docs figures: the CoDet-M4 script isn't committed, and the 25 Oct Kaggle row
+     matches no local report.
 
 ## Must-Read Files
 
