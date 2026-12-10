@@ -137,6 +137,12 @@ as its UI.
   to +0.31, on every source) but flag 51–62% of Kaggle students at 0.70.
   Pre-LLM PROGpedia student code looks human to it, so the labelled classroom
   holdout decides whether a high-precision flag is worth building.
+- **Assignment-style AI training data: not shipped** (2026-12-10, offline;
+  `docs/AI_DETECTOR_VS_TURNITIN.md` § Assignment-style training data). Retraining the
+  classifier with locally generated solutions to 16 PROGpedia problems plus their human
+  solutions lifts CoDet-M4 AUC on 15+ line files from 0.588 to 0.625 (CI +0.022 to +0.053)
+  and holds AIGCodeSet, but flags 6.9% of Kaggle students at 0.40 (limit 6.0%). The
+  generator is kept for a larger problem set or the classroom holdout.
 - **Pilot reviews become labels** (2026-12-09): `scripts/export_review_holdout.py` read
   only `pair_reviews`, which the results page never writes, so pilot reviews would have
   exported nothing. It now also reads the results-page statuses (Confirmed = copy,

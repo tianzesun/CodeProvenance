@@ -191,6 +191,85 @@ Offline probe of the roadmap's step 2: does Binoculars become useful with a
       --bino $A/bino/deepseek-coder-1.3b.jsonl --baseline-dir $A/baseline
   ```
 
+## Assignment-style training data for the classifier (2026-12-09/10): small gain, fails student FP
+
+Offline test of the roadmap's step 3: does the ML classifier transfer better if it is
+also trained on assignment-style AI solutions and human solutions to the same problems?
+Nothing in production changed; the shipped classifier stays.
+
+- **Data** (`benchmark/generators/ai_solutions.py`, `docs/BENCHMARK_WORK.md`): 16 PROGpedia
+  problems with statements; AI solutions generated locally by Qwen2.5-Coder-1.5B-Instruct
+  (345 kept) and deepseek-coder-1.3b-instruct (266 kept) with four prompt styles (plain,
+  student, beginner, code-only) at three temperatures; 307 comment-stripped AI copies; 345
+  pre-LLM PROGpedia student solutions (7 problems have human Python). Files of 15+ lines that
+  parse. Renamed and reformatted copies were generated but not used.
+- **Models**, all trained with `train_classifier --refit-all` (grouped by problem) and
+  scored live through the orchestrator with `measure_ai_accuracy.py --classifier-dir`:
+  - *control*: the AIGCodeSet grouped training fold alone (5,694 files), so the effect of the
+    new data is measured without AIGCodeSet holdout leakage;
+  - *cand_v2*: control + the generated AI files, their comment-stripped copies and the
+    PROGpedia human files;
+  - *cand_v3*: cand_v2 + comment-stripped copies of the 140 human files that had comments, so
+    "no comments" is not an AI-only cue. This was written down as the final candidate before
+    it was measured.
+  Nothing was fitted on CoDet-M4 or Kaggle; thresholds and fusion are production's.
+- **CoDet-M4 Python test sample, files of 15+ lines** (production re-run 2026-12-10,
+  reproduces 0.588 exactly; gain over production with paired 95% bootstrap interval):
+
+  | Slice (AI / human) | Production | Control | cand_v2 | cand_v3 | cand_v3 − production |
+  | --- | ---: | ---: | ---: | ---: | ---: |
+  | All (230 / 295) | 0.588 | 0.572 | 0.617 | **0.625** | +0.037 (+0.022 to +0.053) |
+  | · Codeforces (122 / 135) | 0.865 | 0.833 | 0.870 | 0.887 | +0.022 (−0.003 to +0.047) |
+  | · GitHub (71 / 91) | 0.593 | 0.587 | 0.578 | 0.579 | −0.014 (−0.042 to +0.012) |
+  | · LeetCode (37 / 69) | 0.237 | 0.231 | 0.304 | 0.309 | +0.071 (+0.019 to +0.124) |
+  | · 15–40 lines (189 / 164) | 0.502 | 0.501 | 0.528 | 0.535 | +0.033 (+0.020 to +0.046) |
+  | · 40+ lines (41 / 131) | 0.726 | 0.708 | 0.773 | 0.767 | +0.040 (+0.000 to +0.084) |
+
+  The gain is real but small, and it is not Codeforces length: it comes from LeetCode and the
+  15–40 line band. GitHub does not move. Over the control, the new data adds +0.053
+  (+0.038 to +0.068); LeetCode, the slice production ranks upside down, is still below chance.
+- **Kaggle student false positives** (173 files scored, 20 too short; same runs):
+
+  | Model | ≥0.40 | ≥0.50 | ≥0.70 |
+  | --- | ---: | ---: | ---: |
+  | Production | 5.2% | 3.5% | 2.9% |
+  | Control | 5.8% | 4.0% | 2.9% |
+  | cand_v2 | 6.9% | 4.6% | 2.9% |
+  | cand_v3 | 6.9% | 4.6% | 2.9% |
+
+  Three files cross 0.40 under both candidates (none crosses 0.70); two of them are
+  identical submissions. One of the three already crosses under the control, so retraining
+  on the fold alone accounts for part of the rise. Stripping comments from human files too
+  (cand_v3) changed none of them.
+- **AIGCodeSet grouped holdout, 15+ lines** (314 AI / 556 human): control 0.600, cand_v2
+  0.610, cand_v3 **0.605** (vs control +0.005, −0.012 to +0.022). Production's 0.638 here is
+  not comparable: the shipped classifier was trained on all of AIGCodeSet, holdout included.
+- **Verdict against the roadmap gate:** gate 1 passes (CoDet-M4 +0.037, interval above zero),
+  gate 3 passes (0.605 ≥ 0.591), **gate 2 fails** at the 0.40 band (6.9% against a 6.0%
+  limit; 12 of 173 files, 11 of 172 with the duplicate removed is still 6.4%). Not promoted.
+  More candidates were not tried, because choosing among them by their Kaggle numbers would
+  be tuning on the report.
+- **What it says:** a few hundred generated solutions to 16 problems move the classifier a
+  little on unseen generators and sources, at a small cost on novice code. The data is thin
+  (7 problems with human Python, 1.3–1.5B generators on the shared T4); a larger
+  problem set and stronger local generators are the obvious next try, and the labelled
+  classroom holdout remains the measurement that decides.
+- **Reproduce** (artifacts outside the repo; copy `src/backend/engines/ai/models/` into a
+  fresh worktree first):
+
+  ```bash
+  A=<artifacts>
+  python -m src.backend.benchmark.generators.ai_solutions --progpedia data/datasets/progpedia \
+      --out $A/ai_solutions --models Qwen/Qwen2.5-Coder-1.5B-Instruct deepseek-ai/deepseek-coder-1.3b-instruct
+  # training dir = AIGCodeSet grouped train fold (GroupShuffleSplit test_size=0.2, seed 42,
+  # as benchmark_classifier) + ai_solutions files with variant original or nocomments
+  python -m src.backend.engines.ai.train_classifier $A/cand_v3 --model-dir $A/models/cand_v3 --refit-all
+  python scripts/measure_ai_accuracy.py --corpus codet_m4 --limit 0 --dump-scores $A/production_codet.json
+  python scripts/measure_ai_accuracy.py --corpus codet_m4 --limit 0 \
+      --classifier-dir $A/models/cand_v3 --dump-scores $A/cand_v3_codet.json
+  python scripts/compare_ai_dumps.py $A/production_codet.json $A/cand_v3_codet.json --label cand_v3
+  ```
+
 ## Capability matrix
 
 Legend: **LIVE** = on in default production config · **DISABLED** = built but
