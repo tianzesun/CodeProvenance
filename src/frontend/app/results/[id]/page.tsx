@@ -27,6 +27,7 @@ import {
   GitBranch,
   BookOpen,
   Calendar,
+  Undo2,
 } from 'lucide-react';
 
 // Dispositions available in the Pair Detail Inspector status dropdown.
@@ -57,6 +58,19 @@ const STATUS_OPTIONS = [
   { value: 'escalated', label: 'Escalated' },
 ];
 
+// A measured share as a percentage with one decimal under 10% ("1.5%") and none above ("56%").
+function formatRate(value) {
+  const pct = Math.max(0, Math.min(1, Number(value) || 0)) * 100;
+  return `${pct < 10 ? Math.round(pct * 10) / 10 : Math.round(pct)}%`;
+}
+
+function formatMeasuredDate(iso) {
+  const date = new Date(`${iso}T00:00:00`);
+  return Number.isNaN(date.getTime())
+    ? iso
+    : `measured ${date.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}`;
+}
+
 function formatPercent(value) {
   const num = Number(value) || 0;
   return `${Math.round(num * 100)}`;
@@ -81,51 +95,56 @@ function formatRunDate(iso) {
   return `${date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })} · ${date.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}`;
 }
 
+// The backend always stores a threshold (0.5 when none was chosen, `_normalize_job`); 0.75 here made a job
+// without one read as flagged at a cut-off the backend never used.
 function getThreshold(job) {
   const threshold = Number(job?.threshold);
-  return Number.isFinite(threshold) ? threshold : 0.75;
+  return Number.isFinite(threshold) ? threshold : 0.5;
 }
 
 function sortResultsByScore(results) {
   return [...results].sort((a, b) => (Number(b.score) || 0) - (Number(a.score) || 0));
 }
 
-function mapVerdictToLabel(verdict) {
-  // Map old verdict labels to new ones
-  const labels = {
-    CLEAN: 'CLEAN',
-    REVIEW_REQUIRED: 'REVIEW REQUIRED',
-    STRONG_SIMILARITY_OBSERVED: 'STRONG SIMILARITY OBSERVED',
-    TRUE: 'STRONG SIMILARITY OBSERVED',
-    PROBABLE: 'REVIEW REQUIRED',
-    REVIEW: 'REVIEW REQUIRED',
-    FLAG: 'REVIEW REQUIRED',
-  };
-  return labels[verdict] || 'REVIEW REQUIRED';
+// A pair's band is the backend's `risk_level`, assigned from the cut-offs in `job.similarity_bands`
+// (engines/similarity/fp_baseline.py). The page used to derive its own from the score with three
+// different schemes (0.9/0.75/0.5 for the label, 0.75/0.45 for the colour, 0.75 for the high-risk count),
+// so a 0.70 pair was High in the backend, amber in the table and missing from the count.
+const BANDS = {
+  critical: { label: 'Critical', order: 0, tone: 'bg-red-100 text-red-700 border-red-200', text: 'text-red-700 dark:text-red-400' },
+  high: { label: 'High', order: 1, tone: 'bg-red-50 text-red-700 border-red-200', text: 'text-red-700 dark:text-red-400' },
+  review: { label: 'Review', order: 2, tone: 'bg-amber-50 text-amber-800 border-amber-200', text: 'text-amber-700 dark:text-amber-400' },
+  low: { label: 'Low', order: 3, tone: 'bg-slate-100 text-slate-600 border-slate-200', text: 'text-slate-600 dark:text-slate-400' },
+};
+const RISK_LEVEL_BANDS = { CRITICAL: 'critical', HIGH: 'high', MEDIUM: 'review', LOW: 'low' };
+
+function bandCutoffs(job) {
+  const cutoffs = job?.similarity_bands?.cutoffs;
+  const valid = ['review', 'high', 'critical'].every((name) => typeof cutoffs?.[name] === 'number');
+  return valid ? cutoffs : null;
 }
 
-// mapVerdictToLabel returns labels with spaces ("REVIEW REQUIRED") while these lookups used underscored keys,
-// so no badge ever matched and every verdict was grey. The key is normalised first.
-function verdictKey(verdict) {
-  return String(verdict || '').trim().replace(/\s+/g, '_').toUpperCase();
+// The stored risk_level first; the job's cut-offs only for a pair that has none (older runs). With
+// neither, the band is unknown and the page says nothing rather than guessing.
+function pairBand(row, cutoffs) {
+  const stored = RISK_LEVEL_BANDS[String(row?.risk_level || '').trim().toUpperCase()];
+  if (stored) return stored;
+  if (!cutoffs) return null;
+  const score = Number(row?.score) || 0;
+  if (score >= cutoffs.critical) return 'critical';
+  if (score >= cutoffs.high) return 'high';
+  if (score >= cutoffs.review) return 'review';
+  return 'low';
 }
 
-function getVerdictStyle(verdict) {
-  const styles = {
-    CLEAN: 'bg-emerald-100 text-emerald-700 border-emerald-200',
-    REVIEW_REQUIRED: 'bg-blue-100 text-blue-700 border-blue-200',
-    STRONG_SIMILARITY_OBSERVED: 'bg-red-100 text-red-700 border-red-200',
-  };
-  return styles[verdictKey(verdict)] || 'bg-slate-100 text-slate-600 border-slate-200';
-}
-
-function VerdictBadge({ verdict }) {
-  if (!verdict) {
-    return null;
+function BandBadge({ band }) {
+  const meta = BANDS[band];
+  if (!meta) {
+    return <span className="text-xs text-[var(--text-muted)]">Not banded</span>;
   }
   return (
-    <span className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-semibold ${getVerdictStyle(verdict)}`}>
-      {verdict}
+    <span className={`inline-flex items-center rounded-full border px-2 py-0.5 text-xs font-semibold ${meta.tone}`}>
+      {meta.label}
     </span>
   );
 }
@@ -139,7 +158,7 @@ function getEvidenceTypes(result) {
   blocks.forEach((block) => {
     counts[cloneCategory(block)] += 1;
   });
-  const labels = { identical: 'identical', renamed: 'renamed-variable', logic: 'uncommon-logic' };
+  const labels = { identical: 'identical', renamed: 'renamed-variable', logic: 'same-logic' };
   return Object.entries(counts)
     .filter(([, n]) => n > 0)
     .map(([category, n]) => `${n} ${labels[category]} block${n === 1 ? '' : 's'}`);
@@ -158,8 +177,10 @@ function cloneCategory(block) {
   if (type === 'Type 1') return 'identical';
   if (type === 'Type 2') return 'renamed';
   if (type === 'Type 3' || type === 'Type 4') return 'logic';
-  // Fallback when clone_type is missing (legacy data): infer from similarity.
-  const similarity = typeof block?.similarity === 'number' ? block.similarity : 0.75;
+  // Fallback when clone_type is missing (legacy data): infer from similarity. With no similarity either,
+  // the weakest category; it used to assume 0.75 and call the block a renamed-variable copy.
+  const similarity = blockSimilarity(block);
+  if (similarity === null) return 'logic';
   if (similarity >= 0.9) return 'identical';
   if (similarity >= 0.7) return 'renamed';
   return 'logic';
@@ -169,26 +190,34 @@ function cloneCategoryLabel(block) {
   const labels = {
     identical: 'identical block',
     renamed: 'renamed variables',
-    logic: 'uncommon logic match',
+    logic: 'same logic, different syntax',
   };
   return labels[cloneCategory(block)];
+}
+
+// A block's own similarity, or null when the analysis did not record one. The page used to substitute
+// 0.75 and print it as a measured "75% match".
+function blockSimilarity(block) {
+  const value = block?.similarity;
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
 }
 
 function cloneReason(block) {
   // Plain-language basis for a matching block, mirroring the code-matching
   // engine's clone-type classification (Type 1..4).
   const type = block?.clone_type;
-  const pct = Math.round((block.similarity || 0.75) * 100);
+  const similarity = blockSimilarity(block);
+  const pct = similarity === null ? null : Math.round(similarity * 100);
   if (type === 'Type 1') {
-    return `The snippet matches line-for-line between the two files (${pct}%). Exact matches are the strongest form of textual similarity, although shared starter code or a common idiom can also match exactly.`;
+    return `The snippet matches line-for-line between the two files${pct === null ? '' : ` (${pct}%)`}. Exact matches are the strongest form of textual similarity, although shared starter code or a common idiom can also match exactly.`;
   }
   if (type === 'Type 2') {
-    return `The snippet has identical structure and literal values, but identifier names were changed. Renaming still scores ${pct}% because the underlying tokens match after normalizing names.`;
+    return `The snippet has identical structure and literal values, but identifier names were changed.${pct === null ? '' : ` Renaming still scores ${pct}% because the underlying tokens match after normalizing names.`}`;
   }
   if (type === 'Type 3') {
-    return `The snippet is a near match with some statements added, removed, or reordered. At ${pct}% it still indicates a likely common origin.`;
+    return `The snippet is a near match with some statements added, removed, or reordered.${pct === null ? '' : ` It matches at ${pct}%.`} Small edits like these are common in copied code, and also in independent solutions to a tightly specified task.`;
   }
-  return `The snippet achieves the same behavior through different syntax. At ${pct}% it suggests shared intent rather than shared code.`;
+  return `The snippet achieves the same behavior through different syntax.${pct === null ? '' : ` It matches at ${pct}%.`} Different syntax for the same steps is weaker evidence than shared code: many students reach the same approach on their own.`;
 }
 
 const CATEGORY_PRIORITY = { identical: 3, renamed: 2, logic: 1 };
@@ -250,7 +279,7 @@ const ENGINE_META = {
   embedding: {
     name: 'Semantic meaning',
     what: 'Model-based comparison of what both files mean.',
-    why: 'Both files express the same behavior and intent.',
+    why: 'A language model reads both files as doing the same thing.',
   },
   ngram: {
     name: 'Token n-gram match',
@@ -259,8 +288,8 @@ const ENGINE_META = {
   },
   winnowing: {
     name: 'Chunk hash match',
-    what: 'Rabin-fingerprint / winnowing chunk overlap.',
-    why: 'Near-identical code chunks are detected by hashing.',
+    what: 'Overlap in short runs of code, found by hashing them (the method MOSS uses).',
+    why: 'Many short runs of code appear in both files.',
   },
   logic_flow: {
     name: 'Logic flow',
@@ -404,6 +433,12 @@ export default function ResultsPage() {
   const [detailTab, setDetailTab] = useState('signals'); // signals | blocks | code
   const [pairCases, setPairCases] = useState({}); // sortedPairKey -> { case_id, status }
   const [openingCase, setOpeningCase] = useState(false);
+  // The pair whose "Open a case" is waiting for a second click: a case is a lasting record and escalates the pair.
+  const [caseConfirmKey, setCaseConfirmKey] = useState('');
+  const [lastChange, setLastChange] = useState(null); // { row, key, from, to } of the last saved status
+  // While a pair is open, Prev/Next walk the order the list had when it was opened. A status change re-sorted
+  // "Unreviewed first" (or dropped the pair from a status filter) and the open pair, counter and Next jumped.
+  const [frozenOrder, setFrozenOrder] = useState(null);
 
   useEffect(() => () => {
     if (flashTimerRef.current) clearTimeout(flashTimerRef.current);
@@ -461,8 +496,8 @@ export default function ResultsPage() {
           status === 403
             ? 'You don’t have access to this analysis.'
             : status === 404
-              ? 'Assignment not found.'
-              : describeActionError(err, 'Failed to load assignment.'),
+              ? 'This analysis doesn’t exist, or it was deleted.'
+              : describeActionError(err, 'Couldn’t load this analysis.'),
         );
         setLoading(false);
       });
@@ -492,7 +527,8 @@ export default function ResultsPage() {
 
   const updateReview = async (payload) => {
     const res = await apiClient.patch(`/api/job/${encId}/review`, payload);
-    setJob(res.data);
+    // Only GET /api/jobs/{id} attaches the live bands; keep them when the review response replaces the job.
+    setJob((prev) => ({ ...res.data, similarity_bands: res.data?.similarity_bands ?? prev?.similarity_bands }));
   };
 
   // Saves one pair's status. The new value is shown immediately and rolled back, with a visible error,
@@ -516,6 +552,8 @@ export default function ResultsPage() {
       await updateReview({
         pair_reviews: { [key]: { status: newStatus } },
       });
+      // What was just saved, so the reviewer can see it and take it back from the table as well as the pair.
+      setLastChange({ row, key, from: previous || row._status || 'unreviewed', to: newStatus });
       setSavedFlash(true);
       if (flashTimerRef.current) clearTimeout(flashTimerRef.current);
       flashTimerRef.current = setTimeout(() => setSavedFlash(false), 3000);
@@ -538,6 +576,7 @@ export default function ResultsPage() {
     if (!row || openingCase || isGuest || !job?.id) {
       return;
     }
+    setCaseConfirmKey('');
     setOpeningCase(true);
     setReviewError('');
     try {
@@ -602,31 +641,31 @@ export default function ResultsPage() {
   const resultLimit = Number(job?.result_limit) > 0 ? Number(job.result_limit) : null;
   const [showAllPairs, setShowAllPairs] = useState(false);
 
-  // === New ranked + filterable table data (client-side, no new API) ===
+  const cutoffs = bandCutoffs(job);
+
+  // Every pair with its current status and band, before any filter. The open pair is looked up here, so a
+  // filter that hides it (Status: Unreviewed, then marking it Dismissed) no longer swaps in another pair.
+  const allRows = useMemo(() => results.map((r, idx) => {
+    const feats = r.features || {};
+    const k = pairKey(r);
+    return {
+      ...r,
+      _rank: idx + 1,
+      _score: Number(r.score) || 0,
+      _confidence: typeof r.confidence === 'number' ? Math.max(0, Math.min(1, r.confidence)) : null,
+      _evidence: Object.values(feats).filter((v) => Number(v) >= 0.5).length,
+      _status: pairStatuses[k] || r.review_status || legacyJobStatus || 'unreviewed',
+      _key: k,
+      // Chosen at random from just below the flag threshold (backend spot_checks).
+      _spot: Boolean(r.spot_check),
+      _band: pairBand(r, cutoffs),
+    };
+  }), [results, pairStatuses, legacyJobStatus, cutoffs]);
+  const rowsByKey = useMemo(() => new Map(allRows.map((row) => [row._key, row])), [allRows]);
+
+  // === Ranked + filterable table data (client-side, no new API) ===
   const tableData = useMemo(() => {
-    const base = results;
-    let rows = base.map((r, idx) => {
-      const sc = Number(r.score) || 0;
-      const feats = r.features || {};
-      const strong = Object.values(feats).filter((v) => Number(v) >= 0.5).length;
-      const k = pairKey(r);
-      const st = pairStatuses[k] || r.review_status || legacyJobStatus || 'unreviewed';
-      // Use verdict from API if available, otherwise derive from score
-      const rawVerdict = r.verdict || (sc >= 0.75 ? (sc >= 0.9 ? 'TRUE' : 'PROBABLE') : sc >= 0.5 ? 'REVIEW' : 'CLEAN');
-      const verdict = mapVerdictToLabel(rawVerdict);
-      return {
-        ...r,
-        _rank: idx + 1,
-        _score: sc,
-        _confidence: typeof r.confidence === 'number' ? Math.max(0, Math.min(1, r.confidence)) : null,
-        _evidence: strong,
-        _status: st,
-        _key: k,
-        // Chosen at random from just below the flag threshold (backend spot_checks).
-        _spot: Boolean(r.spot_check),
-        verdict: verdict,
-      };
-    });
+    let rows = [...allRows];
 
     // Filter
     const q = searchTerm.trim().toLowerCase();
@@ -643,10 +682,9 @@ export default function ResultsPage() {
     rows.sort((a, b) => {
       if (sortMode === 'similarity') return b._score - a._score;
       if (sortMode === 'evidence') return (b._evidence - a._evidence) || (b._score - a._score);
-      if (sortMode === 'verdict') {
-        const verdictOrder = { 'STRONG_SIMILARITY_OBSERVED': 0, 'REVIEW_REQUIRED': 1, 'CLEAN': 2 };
-        const aOrder = verdictOrder[verdictKey(a.verdict)] ?? 1;
-        const bOrder = verdictOrder[verdictKey(b.verdict)] ?? 1;
+      if (sortMode === 'band') {
+        const aOrder = BANDS[a._band]?.order ?? 4;
+        const bOrder = BANDS[b._band]?.order ?? 4;
         return aOrder - bOrder || b._score - a._score;
       }
       if (sortMode === 'unreviewed') {
@@ -669,13 +707,18 @@ export default function ResultsPage() {
     }
     // Re-assign dense rank after filter
     return Object.assign(rows.map((row, i) => ({ ...row, _denseRank: i + 1 })), { matching });
-  }, [results, searchTerm, minSimilarity, statusFilter, sortMode, pairStatuses, legacyJobStatus, resultLimit, showAllPairs]);
+  }, [allRows, searchTerm, minSimilarity, statusFilter, sortMode, resultLimit, showAllPairs]);
   const hiddenPairs = Math.max(0, (tableData.matching ?? tableData.length) - tableData.length);
 
-  // Active result for the detail view (falls back to the first row of the filtered table)
+  // Active result for the detail view: the open pair whatever the filters say, else the first row.
   const activeResult = useMemo(
-    () => tableData.find((r) => r._key === activeKey) || tableData[0] || null,
-    [tableData, activeKey],
+    () => rowsByKey.get(activeKey) || tableData[0] || null,
+    [rowsByKey, tableData, activeKey],
+  );
+  // The order Prev/Next walk while a pair is open (see frozenOrder); the live table order otherwise.
+  const queue = useMemo(
+    () => (frozenOrder ? frozenOrder.map((key) => rowsByKey.get(key)).filter(Boolean) : tableData),
+    [frozenOrder, rowsByKey, tableData],
   );
 
   const submissions = job?.submissions && typeof job.submissions === 'object' ? job.submissions : {};
@@ -740,29 +783,36 @@ export default function ResultsPage() {
     setReportsOpen(false);
     setDetailTab('signals');
     setBlocksExpanded(false);
+    setCaseConfirmKey('');
     setActiveKey(row._key);
+    setFrozenOrder(tableData.map((r) => r._key));
     setDrawerOpen(true);
     window.scrollTo({ top: 0 });
   };
 
-  const closeDrawer = () => setDrawerOpen(false);
+  const closeDrawer = () => {
+    setDrawerOpen(false);
+    setFrozenOrder(null);
+    setCaseConfirmKey('');
+  };
 
-  // Navigate to adjacent pair within the current filtered tableData
+  // Navigate to the adjacent pair in the order the list had when the pair was opened
   const navigatePair = useCallback((direction: 1 | -1) => {
-    if (tableData.length === 0) return;
+    if (queue.length === 0) return;
     setReportsOpen(false);
     const currentKey = pairKey(activeResult);
-    const currentTableIdx = tableData.findIndex((r) => r._key === currentKey);
+    const currentTableIdx = queue.findIndex((r) => r._key === currentKey);
     const nextTableIdx = currentTableIdx + direction;
-    if (nextTableIdx < 0 || nextTableIdx >= tableData.length) return;
+    if (nextTableIdx < 0 || nextTableIdx >= queue.length) return;
     setBlocksExpanded(false);
-    setActiveKey(tableData[nextTableIdx]._key);
-  }, [activeResult, tableData]);
+    setCaseConfirmKey('');
+    setActiveKey(queue[nextTableIdx]._key);
+  }, [activeResult, queue]);
 
   const currentTableIndex = useMemo(() => {
     const key = pairKey(activeResult);
-    return tableData.findIndex((r) => r._key === key);
-  }, [activeResult, tableData]);
+    return queue.findIndex((r) => r._key === key);
+  }, [activeResult, queue]);
 
   // Current disposition of the pair shown in the inspector
   const activeStatus = activeResult?._status || 'unreviewed';
@@ -770,9 +820,42 @@ export default function ResultsPage() {
   // Review progress for the workspace header
   const reviewedCount = results.filter((r) => statusOf(r) !== 'unreviewed').length;
   const reviewPct = results.length ? Math.round((reviewedCount / results.length) * 100) : 0;
-  const highRiskCount = results.filter(
-    (r) => (Number(r.score) || 0) >= 0.75 && statusOf(r) !== 'dismissed',
+  const resetFilters = () => {
+    setSearchTerm('');
+    setMinSimilarity(0.5);
+    setStatusFilter('all');
+    setSortMode('unreviewed');
+  };
+
+  // Why the table is empty. Three different situations shared one "no pairs match the filters" line, so a
+  // run where nothing was alike read as a filter mistake.
+  const anyBanded = allRows.some((r) => r._band && r._band !== 'low');
+  const emptyReason = results.length === 0
+    ? 'no_pairs'
+    : !anyBanded && cutoffs && statusFilter === 'all' && !searchTerm.trim()
+      ? 'nothing_banded'
+      : 'filtered';
+  const statusLabel = (value) => STATUS_OPTIONS.find((opt) => opt.value === value)?.label || value;
+
+  // Pairs in the High or Critical band, from the same risk_level the table shows.
+  const highRiskCount = allRows.filter(
+    (r) => (r._band === 'high' || r._band === 'critical') && r._status !== 'dismissed',
   ).length;
+  const activeBand = activeResult?._band || null;
+
+  // How often the High band is wrong, measured (job.similarity_bands, engines/similarity/fp_baseline.py).
+  // Shown beside the count, where the instructor decides what to escalate. Absent when no measurement
+  // matches the live cut-offs, in which case the page claims nothing.
+  const measured = job?.similarity_bands?.measured;
+  const measuredHigh = measured?.bands?.high;
+  const measuredNote = measuredHigh && typeof measuredHigh.innocent_rate === 'number'
+    ? `How often this is wrong: when tested on ${measured.corpus || 'labelled pairs'}${measured.measured_at ? ` (${formatMeasuredDate(measured.measured_at)})` : ''}, ${formatRate(measuredHigh.innocent_rate)} of innocent pairs reached High or Critical, and ${formatRate(1 - measuredHigh.copies_rate)} of known copies stayed below it. A band is a reason to look closely, not a finding.`
+    : null;
+  // The AI-authorship check is off by default (README, #41). Say so here, or a committee reading this
+  // analysis may assume AI-written code was checked for.
+  const aiCheckNote = job?.ai_detection && !job.ai_detection.enabled
+    ? 'AI-authorship check: not run for this analysis. It is off by default because on code unlike its training data it ranks close to chance.'
+    : null;
 
   // The backend attaches the distribution the pair scores were ranked in.
   // A score ranks a pair; it is not a plagiarism probability, so the workspace
@@ -781,7 +864,7 @@ export default function ResultsPage() {
   const cohort = job?.similarity_context;
   const cohortSize = Number(cohort?.size) || 0;
   const cohortNote = cohortSize > 0
-    ? `Similarity ranks pairs against ${cohortSize} compared pairs (median ${formatPercent(cohort.median)}%, p25 ${formatPercent(cohort.p25)}%, p75 ${formatPercent(cohort.p75)}%). ${cohort.disclosure || ''}`.trim()
+    ? `Scores rank pairs within this analysis: of ${cohortSize} compared pairs, the middle one scored ${formatPercent(cohort.median)}% and half scored between ${formatPercent(cohort.p25)}% and ${formatPercent(cohort.p75)}%. ${cohort.disclosure || ''}`.trim()
     : null;
   // Lines most of the class shared (a handout) were left out of every pair;
   // say so, or a professor comparing against the raw files sees a lower score
@@ -841,9 +924,20 @@ export default function ResultsPage() {
   if (loading) {
     return (
       <DashboardLayout>
-        <div role="status" className="flex min-h-[60vh] flex-col items-center justify-center p-8">
-          <div className="h-10 w-10 animate-spin rounded-full border-4 border-[color:var(--border)] border-t-[var(--accent-blue)]" />
-          <p className="mt-4 text-sm text-[var(--text-secondary)]">Loading review workspace...</p>
+        {/* The shape of the workspace (header, filters, pair rows) rather than a bare spinner, so the page
+            doesn't jump when the pairs arrive. */}
+        <div role="status" aria-live="polite" className="theme-page-container space-y-6">
+          <span className="sr-only">Loading the analysis…</span>
+          <div className="theme-card rounded-2xl p-5" aria-hidden="true">
+            <div className="skeleton h-6 w-1/3" />
+            <div className="skeleton mt-3 h-4 w-1/4" />
+          </div>
+          <div className="skeleton h-9 w-2/3" aria-hidden="true" />
+          <div className="theme-card space-y-3 rounded-2xl p-5" aria-hidden="true">
+            {[0, 1, 2, 3, 4, 5].map((i) => (
+              <div key={i} className="skeleton h-8 w-full" />
+            ))}
+          </div>
         </div>
       </DashboardLayout>
     );
@@ -853,8 +947,8 @@ export default function ResultsPage() {
     return (
       <DashboardLayout>
         <div className="flex min-h-[60vh] flex-col items-center justify-center p-8">
-          <div role="alert" className="max-w-md rounded-lg border border-[color:var(--border)] bg-white p-6 text-center shadow-sm">
-            <div className="text-lg font-semibold text-[var(--text-primary)]">{error || 'Assignment not found'}</div>
+          <div role="alert" className="theme-card-strong max-w-md rounded-2xl p-6 text-center">
+            <div className="text-lg font-semibold text-[var(--text-primary)]">{error || 'This analysis doesn’t exist, or it was deleted.'}</div>
             <div className="mt-5 flex items-center justify-center gap-3">
               <button
                 type="button"
@@ -936,7 +1030,7 @@ export default function ResultsPage() {
                 {results.length} pair{results.length === 1 ? '' : 's'}
               </span>
               <span className="inline-flex items-center gap-1.5 rounded-full bg-red-100 px-3 py-1 text-sm font-medium text-red-700 dark:bg-red-900/30 dark:text-red-400">
-                {highRiskCount} high-risk
+                {highRiskCount} High or Critical
               </span>
             </div>
 
@@ -957,6 +1051,16 @@ export default function ResultsPage() {
           {/* Row 3: what the scores mean. Similarity is a ranking signal, not
               a probability; without this line the flag counts read as a
               plagiarism rate. */}
+          {measuredNote && (
+            <div className="border-t border-slate-200 px-5 py-3 text-xs leading-relaxed text-[var(--text-secondary)] dark:border-slate-800">
+              {measuredNote}
+            </div>
+          )}
+          {aiCheckNote && (
+            <div className="border-t border-slate-200 px-5 py-3 text-xs leading-relaxed text-slate-500 dark:border-slate-800 dark:text-slate-400">
+              {aiCheckNote}
+            </div>
+          )}
           {cohortNote && (
             <div className="border-t border-slate-200 px-5 py-3 text-xs leading-relaxed text-slate-500 dark:border-slate-800 dark:text-slate-400">
               {cohortNote}
@@ -992,6 +1096,37 @@ export default function ResultsPage() {
           </div>
         )}
 
+        {/* The last saved status, with a way back. A change made from the table's select gave no
+            feedback at all, and neither view could take one back. */}
+        {lastChange && !isGuest && (
+          <div role="status" className="theme-card-muted flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl px-4 py-2.5 text-sm text-[var(--text-secondary)]">
+            <CheckCircle2 size={16} className="shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden="true" />
+            <span className="min-w-0 flex-1">
+              Saved: <span className="font-medium text-[var(--text-primary)]">{lastChange.row.file_a} / {lastChange.row.file_b}</span>{' '}
+              is now {statusLabel(lastChange.to)} (was {statusLabel(lastChange.from)}).
+            </span>
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => {
+                const { row, from } = lastChange;
+                setLastChange(null);
+                updatePairStatus(row, from);
+              }}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[color:var(--border)] bg-[var(--surface-strong)] px-3 py-1.5 text-sm font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-muted)] disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <Undo2 size={14} aria-hidden="true" /> Undo
+            </button>
+            <button
+              type="button"
+              onClick={() => setLastChange(null)}
+              className="shrink-0 text-sm font-medium text-[var(--text-muted)] underline underline-offset-2 hover:text-[var(--text-primary)]"
+            >
+              Dismiss
+            </button>
+          </div>
+        )}
+
         {/* ── Filters bar ──────────────────────────────────────────────────────── */}
         <div className="flex flex-wrap items-center gap-3">
           {/* Sort (most important action after seeing summary) */}
@@ -1006,7 +1141,7 @@ export default function ResultsPage() {
               <option value="unreviewed">Unreviewed first</option>
               <option value="similarity">Highest similarity</option>
               <option value="evidence">Most evidence</option>
-              <option value="verdict">By verdict priority</option>
+              <option value="band">By band</option>
             </select>
           </div>
 
@@ -1063,23 +1198,18 @@ export default function ResultsPage() {
           {/* Reset — last and secondary */}
           <button
             type="button"
-            onClick={() => {
-              setSearchTerm('');
-              setMinSimilarity(0.5);
-              setStatusFilter('all');
-              setSortMode('unreviewed');
-            }}
+            onClick={resetFilters}
             className="ml-auto inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-3 py-1.5 text-xs text-slate-600 hover:bg-slate-50 dark:border-slate-800 dark:text-slate-400 dark:hover:bg-slate-900"
           >
             <Filter size={12} /> Reset filters
           </button>
         </div>
 
-        {/* ── Ranked Suspicious Pairs Table ──────────────────────────────────── */}
+        {/* ── Compared pairs table ─────────────────────────────────────────────── */}
         {!(drawerOpen && activeResult) && (
           <Card className="overflow-hidden">
             <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3 dark:border-slate-800">
-              <h2 className="text-sm font-semibold text-slate-950 dark:text-white">Suspicious Pairs — Ranked</h2>
+              <h2 className="text-sm font-semibold text-slate-950 dark:text-white">Compared pairs</h2>
               <div className="text-xs text-slate-500 dark:text-slate-400">
                 {tableData.length} of {results.length} pairs shown
                 {hiddenPairs > 0 && (
@@ -1101,26 +1231,56 @@ export default function ResultsPage() {
                   </button>
                 )}
                 {tableData.length > 0 && (
-                  <span className="ml-2 text-slate-400 dark:text-slate-600">· click to open · J/K to navigate</span>
+                  <span className="ml-2 text-slate-500 dark:text-slate-400">· Open a pair to review it</span>
                 )}
               </div>
             </div>
 
             {tableData.length === 0 ? (
-              <div className="p-8 text-center text-sm text-slate-500 dark:text-slate-400">
-                No pairs match the current filters. Try lowering the similarity threshold or clearing the search.
+              <div className="mx-auto max-w-xl px-6 py-10 text-center text-sm leading-relaxed text-[var(--text-secondary)]">
+                {emptyReason === 'no_pairs' && (
+                  <>
+                    <p className="font-semibold text-[var(--text-primary)]">No pairs were compared in this analysis.</p>
+                    <p className="mt-2">Comparing needs at least two submissions in a supported language. Any files that were skipped or couldn’t be compared are listed above.</p>
+                  </>
+                )}
+                {emptyReason === 'nothing_banded' && (
+                  <>
+                    <p className="font-semibold text-[var(--text-primary)]">
+                      No pair reached the review band ({Math.round(cutoffs.review * 100)}%).
+                    </p>
+                    <p className="mt-2">
+                      None of these submissions look alike to the similarity checks. That doesn’t rule out copying: a copy rewritten inside a student’s own template or scaffolding is often missed.
+                    </p>
+                  </>
+                )}
+                {emptyReason === 'filtered' && (
+                  <>
+                    <p className="font-semibold text-[var(--text-primary)]">No pairs match these filters.</p>
+                    <p className="mt-2">
+                      All {results.length} pair{results.length === 1 ? ' is' : 's are'} hidden by the minimum similarity, status or search.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={resetFilters}
+                      className="mt-4 inline-flex items-center gap-1.5 rounded-lg border border-[color:var(--border)] bg-[var(--surface-strong)] px-3 py-1.5 text-sm font-semibold text-[var(--text-primary)] hover:bg-[var(--surface-muted)]"
+                    >
+                      <Filter size={14} aria-hidden="true" /> Reset filters
+                    </button>
+                  </>
+                )}
               </div>
             ) : (
               <div className="max-h-[520px] overflow-auto">
                 <table className="w-full min-w-[860px] table-fixed border-collapse text-sm">
-                  <caption className="sr-only">Pairs ranked by similarity</caption>
+                  <caption className="sr-only">Compared pairs, with score, band and review status</caption>
                   <thead className="sticky top-0 z-10 bg-slate-50 text-left text-xs font-semibold uppercase tracking-wider text-slate-600 dark:bg-slate-900/50 dark:text-slate-400">
                     <tr>
                       <th scope="col" className="w-12 px-4 py-3">#</th>
                       <th scope="col" className="w-[23%] px-4 py-3">Submission A</th>
                       <th scope="col" className="w-[23%] px-4 py-3">Submission B</th>
                       <th scope="col" className="w-20 px-4 py-3">Score</th>
-                      <th scope="col" className="w-28 px-4 py-3">Verdict</th>
+                      <th scope="col" className="w-28 px-4 py-3">Band</th>
                       <th scope="col" className="w-28 px-4 py-3">Status</th>
                     </tr>
                   </thead>
@@ -1157,7 +1317,7 @@ export default function ResultsPage() {
                           <td className="truncate px-4 py-3 font-medium text-slate-950 dark:text-white" title={row.file_a}>{row.file_a}</td>
                           <td className="truncate px-4 py-3 font-medium text-slate-950 dark:text-white" title={row.file_b}>{row.file_b}</td>
                           <td className="px-4 py-3">
-                            <span className={`font-mono text-sm font-semibold ${row._score >= 0.75 ? 'text-red-600 dark:text-red-400' : row._score >= 0.45 ? 'text-amber-600 dark:text-amber-400' : 'text-slate-600 dark:text-slate-400'}`}>
+                            <span className={`font-mono text-sm font-semibold ${BANDS[row._band]?.text || 'text-slate-600 dark:text-slate-400'}`}>
                               {Math.round((row._score || 0) * 100)}%
                             </span>
                             {row._spot && (
@@ -1178,7 +1338,7 @@ export default function ResultsPage() {
                             )}
                           </td>
                           <td className="px-4 py-3">
-                            <VerdictBadge verdict={row.verdict} />
+                            <BandBadge band={row._band} />
                           </td>
                           <td className="px-4 py-3">
                             <select
@@ -1200,6 +1360,13 @@ export default function ResultsPage() {
                                 </option>
                               ))}
                             </select>
+                            {savedFlash && lastChange?.key === row._key && (
+                              <CheckCircle2
+                                size={14}
+                                className="ml-1.5 inline text-emerald-600 dark:text-emerald-400"
+                                aria-label="Saved"
+                              />
+                            )}
                           </td>
                         </tr>
                       );
@@ -1239,13 +1406,13 @@ export default function ResultsPage() {
                     </h2>
                   </div>
 
-                  {/* Verdict + confidence as labeled mini-metrics */}
+                  {/* Band + similarity as labeled mini-metrics */}
                   <div className="mt-3.5 flex flex-wrap items-center gap-x-6 gap-y-2">
                     <div className="flex items-center gap-2">
                       <span className="text-[10px] font-semibold uppercase tracking-[0.15em] text-slate-400 dark:text-slate-500">
-                        Verdict
+                        Band
                       </span>
-                      <VerdictBadge verdict={activeResult.verdict} />
+                      <BandBadge band={activeBand} />
                     </div>
                     <div className="flex items-center gap-2">
                       <span className="text-[10px] font-semibold uppercase tracking-[0.15em] text-slate-400 dark:text-slate-500">
@@ -1256,11 +1423,11 @@ export default function ResultsPage() {
                       </span>
                       <div className="h-1 w-16 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
                         <div
-                          className={`h-full rounded-full ${similarityDisplay >= 75
+                          className={`h-full rounded-full ${activeBand === 'critical' || activeBand === 'high'
                               ? 'bg-red-500'
-                              : similarityDisplay >= 45
+                              : activeBand === 'review'
                                 ? 'bg-amber-500'
-                                : 'bg-emerald-500'
+                                : 'bg-slate-400'
                             }`}
                           style={{ width: `${Math.max(similarityDisplay, 4)}%` }}
                         />
@@ -1273,13 +1440,10 @@ export default function ResultsPage() {
                     {typeof activeResult?.cohort_percentile === 'number' && (
                       <div className="flex items-center gap-2">
                         <span className="text-[10px] font-semibold uppercase tracking-[0.15em] text-slate-400 dark:text-slate-500">
-                          Cohort rank
+                          In this analysis
                         </span>
-                        <span
-                          className="font-mono text-sm font-semibold text-slate-700 dark:text-slate-200"
-                          title="Percentile among all pairs in this analysis"
-                        >
-                          P{Math.round(activeResult.cohort_percentile * 100)}
+                        <span className="text-sm font-semibold text-slate-700 dark:text-slate-200">
+                          Higher than {Math.round(activeResult.cohort_percentile * 100)}% of pairs
                         </span>
                       </div>
                     )}
@@ -1342,12 +1506,12 @@ export default function ResultsPage() {
                       ‹ Prev
                     </button>
                     <span className="select-none border-x border-slate-200 px-2 py-2 text-xs text-slate-400 dark:border-slate-700">
-                      {currentTableIndex >= 0 ? currentTableIndex + 1 : '–'} / {tableData.length}
+                      {currentTableIndex >= 0 ? currentTableIndex + 1 : '–'} / {queue.length}
                     </span>
                     <button
                       type="button"
                       onClick={() => navigatePair(1)}
-                      disabled={currentTableIndex >= tableData.length - 1}
+                      disabled={currentTableIndex >= queue.length - 1}
                       title="Next pair (J / →)"
                       className="rounded-r-xl px-3 py-2 text-sm font-medium text-slate-600 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-30 dark:text-slate-400 dark:hover:bg-slate-800"
                     >
@@ -1389,15 +1553,40 @@ export default function ResultsPage() {
                     >
                       View case →
                     </Link>
+                  ) : caseConfirmKey === activeResult._key ? (
+                    // A case is a lasting record in My Cases and escalates the pair, so it takes a second click.
+                    <div role="group" aria-label="Confirm opening a case" className="flex flex-wrap items-center gap-2 text-sm text-[var(--text-secondary)]">
+                      <span>
+                        {['confirmed', 'escalated'].includes(activeStatus)
+                          ? 'This adds a case for this pair to My Cases.'
+                          : 'This adds a case for this pair to My Cases and marks the pair Escalated.'}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => openCaseForPair(activeResult)}
+                        disabled={openingCase || saving}
+                        className="theme-button-primary inline-flex items-center rounded-lg px-3 py-1.5 text-sm font-semibold disabled:cursor-not-allowed disabled:opacity-50"
+                      >
+                        {openingCase ? 'Opening case…' : 'Open case'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setCaseConfirmKey('')}
+                        disabled={openingCase}
+                        className="rounded-lg px-2 py-1.5 text-sm font-medium text-[var(--text-secondary)] underline underline-offset-2 hover:text-[var(--text-primary)]"
+                      >
+                        Cancel
+                      </button>
+                    </div>
                   ) : (
                     <button
                       type="button"
-                      onClick={() => openCaseForPair(activeResult)}
+                      onClick={() => setCaseConfirmKey(activeResult._key)}
                       disabled={openingCase || saving}
-                      title="Start a formal review record for this pair: assign a reviewer, add comments, and track the outcome in My Cases. The pair is marked Escalated."
+                      title="Start a formal review record for this pair: assign a reviewer, add comments, and track the outcome in My Cases."
                       className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
                     >
-                      {openingCase ? 'Opening case…' : 'Open a case'}
+                      Open a case…
                     </button>
                   );
                 })()}
@@ -1451,10 +1640,9 @@ export default function ResultsPage() {
                     <div>
                       <div className="text-sm font-semibold text-slate-950 dark:text-white">How this score was reached</div>
                       <div className="text-xs text-slate-500 dark:text-slate-400">
-                        The signals below are the independent checks that support this verdict.{' '}
                         {Object.keys(activeResult?.contributions || {}).length > 0
-                          ? 'They are the checks that raised this score, strongest first; checks the scoring model gives no weight are left out.'
-                          : 'A check is marked as contributing when its score crosses the alert threshold.'}
+                          ? 'The checks that raised this pair’s score, listed by how much each raised it. The percentage is that check’s own similarity, so a check lower in the list can show a higher percentage. Checks the scoring model gives no weight are left out.'
+                          : 'The checks whose own similarity crossed the alert threshold for this pair, highest first.'}
                       </div>
                     </div>
                   </div>
@@ -1503,8 +1691,8 @@ export default function ResultsPage() {
                       </div>
                     ) : (
                       <div className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-6 text-center text-sm text-slate-500 dark:border-slate-800 dark:bg-slate-900/40 dark:text-slate-400">
-                        No individual engine signal was above zero for this pair. Review the highlighted
-                        blocks and verdict context below for guidance.
+                        No check raised this pair’s score. The Evidence Blocks and Side-by-side tabs show
+                        the code itself.
                       </div>
                     )}
                   </div>
@@ -1579,7 +1767,7 @@ export default function ResultsPage() {
                   )}
                   {(activeResult?.matching_blocks?.length || 0) === 0 && (
                     <div className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-6 text-center text-sm text-slate-500 dark:border-slate-800 dark:bg-slate-900/40 dark:text-slate-400">
-                      No matching code blocks were isolated for this pair. The side-by-side view still shows full-source highlights.
+                      No matching code blocks were isolated for this pair. The Side-by-side tab still shows both files in full.
                     </div>
                   )}
                 </div>
@@ -1597,15 +1785,15 @@ export default function ResultsPage() {
                     <div className="flex flex-wrap gap-x-6 gap-y-2 text-xs text-slate-600 dark:text-slate-400">
                       <span className="flex items-center gap-2">
                         <span className="w-4 h-3 rounded-sm bg-red-500/60 border border-red-400"></span>
-                        Identical (exact copy)
+                        Identical lines
                       </span>
                       <span className="flex items-center gap-2">
                         <span className="w-4 h-3 rounded-sm bg-amber-500/50 border border-amber-400"></span>
-                        Renamed (renamed identifiers/literals)
+                        Same code, different names or values
                       </span>
                       <span className="flex items-center gap-2">
                         <span className="w-4 h-3 rounded-sm bg-blue-500/50 border border-blue-400"></span>
-                        Logic (modified or semantically similar)
+                        Same logic, different syntax
                       </span>
                     </div>
                   </div>
@@ -1704,7 +1892,7 @@ const BLOCK_STYLES = {
   logic: {
     border: 'border-blue-200 dark:border-blue-800/40',
     chip: 'bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300',
-    label: 'uncommon logic match',
+    label: 'same logic, different syntax',
   },
 };
 
@@ -1730,7 +1918,9 @@ function BlockDetail({ block, codeA, codeB }) {
         <span className="text-slate-500 dark:text-slate-400">Block</span>
         <span className={`rounded px-2 py-0.5 ${style.chip}`}>{style.label}</span>
         <span className={`rounded px-2 py-0.5 ${style.chip}`}>
-          {Math.round((block.similarity || 0.75) * 100)}% match
+          {blockSimilarity(block) === null
+            ? 'Similarity not recorded'
+            : `${Math.round(blockSimilarity(block) * 100)}% match`}
         </span>
         <span className="text-slate-500 dark:text-slate-400">
           File A lines {block.lines_a || 'N/A'} · File B lines {block.lines_b || 'N/A'}
