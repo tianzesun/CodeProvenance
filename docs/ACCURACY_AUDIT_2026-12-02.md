@@ -23,7 +23,9 @@ product publishes. Thresholds, bands and both model artifacts are unchanged, as
   said so. They now carry a note. A `#define` fingerprint bug inflating C/C++ scores is fixed
   (§ 4).
 - Smaller fixes: a failed benchmark could leave embeddings off server-wide, and tied pairs
-  ranked differently on every run (§ 5). § 6 lists what was found but deliberately not changed.
+  ranked differently on every run (§ 5). § 6 lists the follow-up fixes (failed pairs, skipped
+  upload files, a per-run embedding switch, a doc correction) and what is still open, with a
+  recommendation for each.
 
 ## 1. Similarity: the `ast` feature was one-sided
 
@@ -158,30 +160,45 @@ agreed. Details in `docs/HUMAN_FP_BASELINE.md` § Re-measurement (2026-12-02).
 
 - **A failed benchmark could switch embeddings off for the server.** `_run_benchmark_background`
   set `EMBEDDING_RUNTIME=none` on CPU hosts and restored it only on success. The
-  `routes/benchmark.py` copy was fixed earlier; this one now uses the same guard. The guard
-  still changes a process-wide variable while a benchmark runs (§ 6).
+  `routes/benchmark.py` copy was fixed earlier; this one now uses the same guard. In the
+  follow-up (§ 6.1) the guard no longer touches the process environment at all.
 - **Tied pairs ranked differently on every run.** Parallel results arrive in completion order
   and were sorted by score alone. Ties are common (every held pair is exactly 0.5), so the
   results page's top-N could show a different set for the same upload. They are now ordered by
   score, then file names.
 
-## 6. Found, not changed (decision needed or retrain required)
+## 6. Found, not changed, and the follow-up
 
-| Finding | Why not fixed here |
-| --- | --- |
-| **AI perplexity tail chunk.** Files are cut into 25-line windows (step 20) and chunk perplexities are averaged unweighted, so 3 trailing blank lines moved an AI file 0.827 → 0.624 (out of the high band); 22 of 174 Kaggle files change chunk count. | `perplexity`, `burstiness` and `avg_log_prob` are classifier features: needs a classifier retrain. Fix: strip trailing blank lines, fold a short last chunk, token-weight the mean. |
-| **Missing embedding is silently replaced.** If UniXcoder can't load, `embedding` becomes the token-similarity score; with runtime `none` or a failed remote call it is 0.0. With a negative coefficient, both raise innocent pairs (up to +0.045, 2 of 16 probe pairs changed band). | Scoring-policy choice: impute the training mean (~0.90) and show "embedding unavailable" on the job. |
-| **Benchmarks still change a process-wide variable** while they run, so a concurrent live analysis can get `embedding = 0`. | Needs the runtime passed explicitly instead of through `os.environ`. |
-| **Highlighted lines can point at the wrong code after shared-code removal.** `matching_blocks` are computed on the stripped source, while reloaded jobs and the HTML report show the original. `review_hold` is not saved in `report.json`. | Needs a line map from `StarterCodeRemover`; touches the report format. |
-| **`shared_code` hold never fires.** `starter_code_overlap` / `boilerplate_overlap` are never set on the live feature vector. | Wire it from `StarterCodeRemover`, or delete the rule. |
-| **Exact-match override fires on non-exact pairs.** `fused.final_score >= 0.999` includes strong rule-engine verdicts (an innocent Kaggle pair with fingerprint 0.76 went to 1.0). | Changes scores of already-HIGH pairs; check the verdict, not the value. |
-| **Structure floor (0.82 / 0.88) never exercised** in any evaluation; its precision is unknown. | Gate behind the student holdout. |
-| **Chunked path (>10k lines)** takes the max of up to 400 chunk scores and was never evaluated. | Needs its own evaluation. |
-| **Canvas-style exports:** nested zips, `.cc`/`.cxx`/`.hh`/`.mjs`/`.ipynb` are dropped without a notice. | Product decision on supported formats; a "skipped files" list on the job is the minimum. |
-| **Failed pairs vanish** from parallel results (the summary shows 14 of 15 pairs). | Add `failed_pairs` to the report and UI. |
-| Triple-quoted strings count as docstrings (6 of 174 Kaggle files; up to −0.059, no band flips). The low-confidence damper can lift 0.375 to 0.40. | Small; heuristic changes need their own FP re-measure. |
-| `AIDetectionResult.risk_level` starts Medium at 0.45, while the FP baseline, dossier and pages use 0.40. | Band change: gated on the holdout. |
-| Docs: the CoDet-M4 bootstrap / length-ramp figures have no committed script. The 25 Oct Kaggle table matches no local report (local runs give 0.880 / 2.58% / 93.9%). `BENCHMARK_WORK.md` says Kaggle is in the learned-fusion training set, but the shipped artifact was trained on IR-Plag + ConPlag only (so Kaggle is out of sample). | Doc corrections; left for review. |
+The follow-up branch `fix/accuracy-audit-followup` fixed the § 6 items that needed no product
+decision, retrain or band change. Each code fix has a test that fails on `7b1ce9e0`. No score, band,
+threshold or model artifact changes.
+
+### 6.1 Fixed in the follow-up
+
+| Finding | Fix | Test |
+| --- | --- | --- |
+| **Failed pairs vanish** from parallel results (the summary shows 14 of 15 pairs). | The batch service keeps each pair that raised (file names, a generic reason, an error ID that matches the server log line). The report and job carry `failed_pairs` and the summary carries the count. The results page lists them. | `test_batch_failed_pairs.py` |
+| **Canvas-style exports:** nested zips and `.mjs`/`.ipynb` are dropped without a notice (`.cc`/`.cxx`/`.hh` were too, until `30173497` added them). | The zip, multi-file and AI-review uploads record `skipped_files` (exact count, the first 100 names, reason `nested_archive` or `unsupported_type`). It survives the analysis rebuild and the Celery hand-off and goes into `report.json`. The results page shows a note. No format was added. | `test_upload_skipped_files.py` |
+| **Benchmarks change a process-wide variable** while they run, so a concurrent live analysis gets `embedding = 0`. | The CPU-host guard sets a context variable (`embedding_runtime_override`) instead of `os.environ`. It reaches the benchmark thread and its comparison workers only. | `test_benchmark_embedding_guard.py` |
+| Docs: `BENCHMARK_WORK.md` says Kaggle is in the learned-fusion training set. | Corrected: the shipped artifact's metadata lists IR-Plag and ConPlag only, so Kaggle is out of sample. Also noted that the training runner defaults to every supported corpus, so a retrain with the defaults would make Kaggle in-sample. | Doc only |
+
+### 6.2 Still open
+
+| Finding | Why not fixed | Recommendation |
+| --- | --- | --- |
+| **AI perplexity tail chunk.** Files are cut into 25-line windows (step 20) and chunk perplexities are averaged unweighted, so 3 trailing blank lines moved an AI file 0.827 → 0.624 (out of the high band); 22 of 174 Kaggle files change chunk count. | `perplexity`, `burstiness` and `avg_log_prob` are classifier features, so this needs a retrain. | Do it with the next classifier retrain: strip trailing blank lines, fold a short last chunk into the previous one and token-weight the mean. Re-measure the human FP baseline afterwards. |
+| **Missing embedding is silently replaced.** If UniXcoder can't load, `embedding` becomes the token-similarity score. With runtime `none` or a failed remote call it is 0.0. With a negative coefficient, both raise innocent pairs (up to +0.045; 2 of 16 probe pairs changed band). | Scoring policy: changes scores. | Impute the training mean (about 0.90) and show "embedding unavailable" on the job. Decide together with the next learned-fusion retrain. |
+| **The process environment outranks a workspace's saved embedding runtime** (new). `_embedding_runtime_name` reads `os.environ` before `settings`, so when the deployment sets `EMBEDDING_RUNTIME`, a value saved in workspace settings is ignored. | Changing the precedence can turn embeddings on or off for a workspace's jobs, which changes scores. | Decide whether workspace settings may change the runtime at all. If not, remove the setting from the workspace form. If so, read the workspace value first. |
+| **Highlighted lines can point at the wrong code after shared-code removal.** `matching_blocks` are computed on the stripped source, while reloaded jobs and the HTML report show the original. `review_hold` is not saved in `report.json`. | Needs a line map from `StarterCodeRemover`, which changes the report format. | Add an original-line map to `StarterRemovalResult` and translate `matching_blocks` before saving. Add `review_hold` to the report pairs in the same change. |
+| **`shared_code` hold never fires.** `starter_code_overlap` / `boilerplate_overlap` are never set on the live feature vector. | Wiring it changes scores. Starter and class-shared code are removed before features are extracted, so a pair that was mostly starter code is now scored on what is left. Capping that at 0.5 would hide copying of the students' own remaining code. The MVP pipeline hit the same double discount and moved the value to diagnostics. Two untouched starter files are left with little or no code after removal, so they already score 0.0 or are held as `short_files`. | Delete the hold from `_primary_score` (and its results-page copy) rather than wire it. If professors want to know how much was removed, show the per-file removed fraction as information, not as a score cap. |
+| **Exact-match override fires on non-exact pairs.** `fused.final_score >= 0.999` includes strong rule-engine verdicts (an innocent Kaggle pair with fingerprint 0.76 went to 1.0). | Changes scores of pairs already in the high band. | Check the rule engine's exact-match condition (fingerprint ≥ 0.95 plus corroboration), not its value. Measure on both class evaluations first. |
+| **Structure floor (0.82 / 0.88) never exercised** in any evaluation, so its precision is unknown. | Band behaviour. | Measure it on the student holdout before keeping it. |
+| **Chunked path (>10k lines)** takes the max of up to 400 chunk scores and was never evaluated. | Needs its own evaluation set. | Build a small set of long-file pairs (concatenated ConPlag files would do) and compare max against a length-weighted mean. |
+| Triple-quoted strings count as docstrings (6 of 174 Kaggle files; up to −0.059, no band flips). The low-confidence damper can lift 0.375 to 0.40. | A heuristic change needs its own FP re-measure. | Fold into the next AI-heuristic change, followed by `scripts/measure_human_fp.py`. |
+| `AIDetectionResult.risk_level` starts Medium at 0.45, while the FP baseline, dossier and pages use 0.40. | Band change: gated on the holdout. | Align it to 0.40 when the bands are reviewed on the holdout, not before. |
+| **Small classes fail the whole job on one bad pair** (new). Up to 10 pairs run sequentially, and an exception there still fails the analysis, while the parallel path now completes and lists the pair. | Changes what a professor sees for a failure (completed with a note instead of failed). | Make the sequential path record failures the same way. It is a small change once that behaviour is agreed. |
+| Docs: the CoDet-M4 bootstrap / length-ramp figures have no committed script. The 25 Oct Kaggle table in `BENCHMARK_WORK.md` matches no local report (local runs give 0.880 / 2.58% / 93.9%). | No report from 25 Oct exists locally, so the right figures can't be checked from artifacts. | Commit the CoDet-M4 script with the next AI-holdout run. Replace the 25 Oct row with a current run that has its report ID, as § 1a does. |
+| `engines/scoring/feature_extractor.py` is an unused copy of the feature extractor (new); nothing imports it. | Out of scope for an accuracy fix. | Delete it in a clean-up change so fixes stop landing in only one copy. |
 
 ## Reproduce
 

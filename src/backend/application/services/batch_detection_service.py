@@ -11,6 +11,7 @@ import contextvars
 import json
 import logging
 import re
+import uuid
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -297,6 +298,8 @@ class BatchDetectionService:
         self.infer_common_code = infer_common_code
         self.min_evidence_tokens = min_evidence_tokens
         self.starter_remover = None
+        # Pairs the last ``compare_all_pairs`` could not score; see ``_record_failed_pair``.
+        self.last_failed_pairs: list[dict[str, str]] = []
         if self.starter_sources:
             from src.backend.engines.mvp.starter_code import StarterCodeRemover
 
@@ -461,6 +464,7 @@ class BatchDetectionService:
             - Recommended for >10 submissions (>45 pairs)
         """
         submissions = _without_bom(submissions)
+        self.last_failed_pairs = []
         if cohort is not None:
             cohort = [_bom_free(source) for source in cohort]
 
@@ -599,17 +603,42 @@ class BatchDetectionService:
                 try:
                     result = future.result()
                     results.append(result)
-                except Exception as exc:
-                    pair = futures[future]
-                    logger.error(
-                        f"Pair comparison failed for {pair[0]} / {pair[1]}: {exc}",
-                        exc_info=True,
-                    )
+                except Exception:
+                    self._record_failed_pair(*futures[future])
 
         # Sort by score descending
         results.sort(key=_ranking_key)
         logger.info(f"Parallel comparison complete: {len(results)} results")
         return results
+
+    def _record_failed_pair(self, file_a: str, file_b: str) -> None:
+        """Log a pair that raised, and keep it for the report instead of dropping it.
+
+        The parallel path logged the error and went on, so the pair vanished from
+        the results and the summary said "14 pairs" for a 15-pair class with no
+        sign that one was never scored. The professor-facing entry carries only a
+        generic reason and an ID that matches the server log line.
+
+        Args:
+            file_a: First submission of the pair.
+            file_b: Second submission of the pair.
+        """
+        error_id = uuid.uuid4().hex[:12]
+        logger.error(
+            "Pair comparison failed for %s / %s (error_id=%s)",
+            file_a,
+            file_b,
+            error_id,
+            exc_info=True,
+        )
+        self.last_failed_pairs.append(
+            {
+                "file_a": file_a,
+                "file_b": file_b,
+                "reason": "This pair could not be compared.",
+                "error_id": error_id,
+            }
+        )
 
     def _compare_single_pair(
         self,
@@ -804,11 +833,14 @@ class BatchDetectionService:
         """Generate basic report with suspicious pairs above threshold."""
         suspicious = [r for r in results if r.score >= self.threshold]
         total = len(results)
+        failed = list(getattr(self, "last_failed_pairs", []))
 
         return {
             "summary": {
                 "total_pairs": total,
                 "suspicious_pairs": len(suspicious),
+                # Pairs that raised and have no score; not counted in total_pairs.
+                "failed_pairs": len(failed),
                 "threshold": self.threshold,
                 # Distinct lines treated as shared by most of the class and
                 # left out of every comparison (0 when inference was off).
@@ -830,6 +862,7 @@ class BatchDetectionService:
                 {"file_a": r.file_a, "file_b": r.file_b, "score": r.score}
                 for r in results
             ],
+            "failed_pairs": failed,
         }
 
     def run_analysis(self, folder: Path, save_to: Path | None = None) -> dict[str, Any]:
