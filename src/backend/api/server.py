@@ -560,6 +560,8 @@ def _normalize_engine_weights(raw: Any) -> dict[str, float]:
 _jobs: dict[str, dict[str, Any]] = {}
 JOB_METADATA_FILENAME = "job.json"
 REVIEW_STATUSES = {"unreviewed", "needs_review", "confirmed", "dismissed", "escalated"}
+#: Why a pair is held at the review score (BatchDetectionService._scored).
+REVIEW_HOLDS = {"short_files", "shared_code"}
 VIVA_OUTCOMES = {
     "authorship_confirmed",
     "concerns_unresolved",
@@ -4028,6 +4030,10 @@ def _normalize_result(result: dict[str, Any]) -> dict[str, Any]:
         normalized["review_status"] = result["review_status"]
     if isinstance(result.get("review_notes"), str):
         normalized["review_notes"] = result["review_notes"]
+    # Why a pair is held at the review score. Dropped here too, so the results
+    # page never showed the "Held at review" badge or its reason.
+    if result.get("review_hold") in REVIEW_HOLDS:
+        normalized["review_hold"] = result["review_hold"]
     return normalized
 
 
@@ -10766,14 +10772,16 @@ def _derive_job_review_status(results: list[dict[str, Any]], threshold: float) -
 
     The most serious decision wins (escalated, then confirmed). Otherwise the
     job needs review while any flagged pair is undecided or marked for review,
-    and is dismissed only once every flagged pair has been dismissed.
+    and is dismissed only once every flagged pair has been dismissed. A copy
+    confirmed or escalated below the threshold (a spot check) counts too.
     """
+    decided = {r.get("review_status") for r in results if isinstance(r, dict)}
+    if "escalated" in decided:
+        return "escalated"
+    if "confirmed" in decided:
+        return "confirmed"
     flagged = [r for r in results if _coerce_float(r.get("score"), 0.0) >= threshold]
     statuses = [r.get("review_status") or "unreviewed" for r in flagged]
-    if "escalated" in statuses:
-        return "escalated"
-    if "confirmed" in statuses:
-        return "confirmed"
     if not statuses or all(status == "unreviewed" for status in statuses):
         return "unreviewed"
     if all(status == "dismissed" for status in statuses):

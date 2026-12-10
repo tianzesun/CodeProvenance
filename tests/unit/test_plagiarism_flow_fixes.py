@@ -139,6 +139,10 @@ def _pairs(*statuses_and_scores):
         (_pairs(("unreviewed", 0.9)), "unreviewed"),
         # Pairs below the threshold do not hold the job open.
         (_pairs(("dismissed", 0.9), ("unreviewed", 0.1)), "dismissed"),
+        # A copy confirmed below the threshold (a spot check) is still a copy.
+        (_pairs(("dismissed", 0.9), ("confirmed", 0.4)), "confirmed"),
+        (_pairs(("unreviewed", 0.4), ("escalated", 0.3)), "escalated"),
+        (_pairs(("dismissed", 0.2)), "unreviewed"),
     ],
 )
 def test_job_status_is_derived_from_flagged_pairs(pairs, expected) -> None:
@@ -303,3 +307,28 @@ def test_backslash_zip_paths_keep_student_folders(tmp_path) -> None:
         "/A1/bob/main.py",
     ]
     assert sorted(server._read_files_from_dir(out)) == ["alice.py", "bob.py"]
+
+
+@pytest.mark.parametrize("hold", ["short_files", "shared_code"])
+def test_job_reads_keep_the_review_hold(hold) -> None:
+    """A held pair keeps its reason, so the results page can say why it is at 50%.
+
+    Every job read normalises its results, and the hold was dropped there: the
+    "Held at review" badge and its explanation never showed.
+    """
+    job = server._normalize_job(
+        {
+            "id": "job-hold",
+            "results": [
+                {"file_a": "a.py", "file_b": "b.py", "score": 0.5, "review_hold": hold}
+            ],
+        }
+    )
+    assert job["results"][0]["review_hold"] == hold
+
+
+def test_job_reads_leave_out_an_unknown_review_hold() -> None:
+    result = server._normalize_result(
+        {"file_a": "a.py", "file_b": "b.py", "score": 0.5, "review_hold": "<b>x</b>"}
+    )
+    assert "review_hold" not in result
