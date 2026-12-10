@@ -139,6 +139,10 @@ def _pairs(*statuses_and_scores):
         (_pairs(("unreviewed", 0.9)), "unreviewed"),
         # Pairs below the threshold do not hold the job open.
         (_pairs(("dismissed", 0.9), ("unreviewed", 0.1)), "dismissed"),
+        # A copy confirmed below the threshold (a spot check) is still a copy.
+        (_pairs(("dismissed", 0.9), ("confirmed", 0.4)), "confirmed"),
+        (_pairs(("unreviewed", 0.4), ("escalated", 0.3)), "escalated"),
+        (_pairs(("dismissed", 0.2)), "unreviewed"),
     ],
 )
 def test_job_status_is_derived_from_flagged_pairs(pairs, expected) -> None:

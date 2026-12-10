@@ -10766,14 +10766,16 @@ def _derive_job_review_status(results: list[dict[str, Any]], threshold: float) -
 
     The most serious decision wins (escalated, then confirmed). Otherwise the
     job needs review while any flagged pair is undecided or marked for review,
-    and is dismissed only once every flagged pair has been dismissed.
+    and is dismissed only once every flagged pair has been dismissed. A copy
+    confirmed or escalated below the threshold (a spot check) counts too.
     """
+    decided = {r.get("review_status") for r in results if isinstance(r, dict)}
+    if "escalated" in decided:
+        return "escalated"
+    if "confirmed" in decided:
+        return "confirmed"
     flagged = [r for r in results if _coerce_float(r.get("score"), 0.0) >= threshold]
     statuses = [r.get("review_status") or "unreviewed" for r in flagged]
-    if "escalated" in statuses:
-        return "escalated"
-    if "confirmed" in statuses:
-        return "confirmed"
     if not statuses or all(status == "unreviewed" for status in statuses):
         return "unreviewed"
     if all(status == "dismissed" for status in statuses):
