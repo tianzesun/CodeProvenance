@@ -58,6 +58,19 @@ const STATUS_OPTIONS = [
   { value: 'escalated', label: 'Escalated' },
 ];
 
+// A measured share as a percentage with one decimal under 10% ("1.5%") and none above ("56%").
+function formatRate(value) {
+  const pct = Math.max(0, Math.min(1, Number(value) || 0)) * 100;
+  return `${pct < 10 ? Math.round(pct * 10) / 10 : Math.round(pct)}%`;
+}
+
+function formatMeasuredDate(iso) {
+  const date = new Date(`${iso}T00:00:00`);
+  return Number.isNaN(date.getTime())
+    ? iso
+    : `measured ${date.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}`;
+}
+
 function formatPercent(value) {
   const num = Number(value) || 0;
   return `${Math.round(num * 100)}`;
@@ -145,7 +158,7 @@ function getEvidenceTypes(result) {
   blocks.forEach((block) => {
     counts[cloneCategory(block)] += 1;
   });
-  const labels = { identical: 'identical', renamed: 'renamed-variable', logic: 'uncommon-logic' };
+  const labels = { identical: 'identical', renamed: 'renamed-variable', logic: 'same-logic' };
   return Object.entries(counts)
     .filter(([, n]) => n > 0)
     .map(([category, n]) => `${n} ${labels[category]} block${n === 1 ? '' : 's'}`);
@@ -177,7 +190,7 @@ function cloneCategoryLabel(block) {
   const labels = {
     identical: 'identical block',
     renamed: 'renamed variables',
-    logic: 'uncommon logic match',
+    logic: 'same logic, different syntax',
   };
   return labels[cloneCategory(block)];
 }
@@ -202,9 +215,9 @@ function cloneReason(block) {
     return `The snippet has identical structure and literal values, but identifier names were changed.${pct === null ? '' : ` Renaming still scores ${pct}% because the underlying tokens match after normalizing names.`}`;
   }
   if (type === 'Type 3') {
-    return `The snippet is a near match with some statements added, removed, or reordered.${pct === null ? '' : ` At ${pct}% it still indicates a likely common origin.`}`;
+    return `The snippet is a near match with some statements added, removed, or reordered.${pct === null ? '' : ` It matches at ${pct}%.`} Small edits like these are common in copied code, and also in independent solutions to a tightly specified task.`;
   }
-  return `The snippet achieves the same behavior through different syntax.${pct === null ? '' : ` At ${pct}% it suggests shared intent rather than shared code.`}`;
+  return `The snippet achieves the same behavior through different syntax.${pct === null ? '' : ` It matches at ${pct}%.`} Different syntax for the same steps is weaker evidence than shared code: many students reach the same approach on their own.`;
 }
 
 const CATEGORY_PRIORITY = { identical: 3, renamed: 2, logic: 1 };
@@ -266,7 +279,7 @@ const ENGINE_META = {
   embedding: {
     name: 'Semantic meaning',
     what: 'Model-based comparison of what both files mean.',
-    why: 'Both files express the same behavior and intent.',
+    why: 'A language model reads both files as doing the same thing.',
   },
   ngram: {
     name: 'Token n-gram match',
@@ -275,8 +288,8 @@ const ENGINE_META = {
   },
   winnowing: {
     name: 'Chunk hash match',
-    what: 'Rabin-fingerprint / winnowing chunk overlap.',
-    why: 'Near-identical code chunks are detected by hashing.',
+    what: 'Overlap in short runs of code, found by hashing them (the method MOSS uses).',
+    why: 'Many short runs of code appear in both files.',
   },
   logic_flow: {
     name: 'Logic flow',
@@ -830,6 +843,20 @@ export default function ResultsPage() {
   ).length;
   const activeBand = activeResult?._band || null;
 
+  // How often the High band is wrong, measured (job.similarity_bands, engines/similarity/fp_baseline.py).
+  // Shown beside the count, where the instructor decides what to escalate. Absent when no measurement
+  // matches the live cut-offs, in which case the page claims nothing.
+  const measured = job?.similarity_bands?.measured;
+  const measuredHigh = measured?.bands?.high;
+  const measuredNote = measuredHigh && typeof measuredHigh.innocent_rate === 'number'
+    ? `How often this is wrong: when tested on ${measured.corpus || 'labelled pairs'}${measured.measured_at ? ` (${formatMeasuredDate(measured.measured_at)})` : ''}, ${formatRate(measuredHigh.innocent_rate)} of innocent pairs reached High or Critical, and ${formatRate(1 - measuredHigh.copies_rate)} of known copies stayed below it. A band is a reason to look closely, not a finding.`
+    : null;
+  // The AI-authorship check is off by default (README, #41). Say so here, or a committee reading this
+  // analysis may assume AI-written code was checked for.
+  const aiCheckNote = job?.ai_detection && !job.ai_detection.enabled
+    ? 'AI-authorship check: not run for this analysis. It is off by default because on code unlike its training data it ranks close to chance.'
+    : null;
+
   // The backend attaches the distribution the pair scores were ranked in.
   // A score ranks a pair; it is not a plagiarism probability, so the workspace
   // states the cohort median next to the flag counts instead of implying that
@@ -837,7 +864,7 @@ export default function ResultsPage() {
   const cohort = job?.similarity_context;
   const cohortSize = Number(cohort?.size) || 0;
   const cohortNote = cohortSize > 0
-    ? `Similarity ranks pairs against ${cohortSize} compared pairs (median ${formatPercent(cohort.median)}%, p25 ${formatPercent(cohort.p25)}%, p75 ${formatPercent(cohort.p75)}%). ${cohort.disclosure || ''}`.trim()
+    ? `Scores rank pairs within this analysis: of ${cohortSize} compared pairs, the middle one scored ${formatPercent(cohort.median)}% and half scored between ${formatPercent(cohort.p25)}% and ${formatPercent(cohort.p75)}%. ${cohort.disclosure || ''}`.trim()
     : null;
   // Lines most of the class shared (a handout) were left out of every pair;
   // say so, or a professor comparing against the raw files sees a lower score
@@ -1003,7 +1030,7 @@ export default function ResultsPage() {
                 {results.length} pair{results.length === 1 ? '' : 's'}
               </span>
               <span className="inline-flex items-center gap-1.5 rounded-full bg-red-100 px-3 py-1 text-sm font-medium text-red-700 dark:bg-red-900/30 dark:text-red-400">
-                {highRiskCount} high-risk
+                {highRiskCount} High or Critical
               </span>
             </div>
 
@@ -1024,6 +1051,16 @@ export default function ResultsPage() {
           {/* Row 3: what the scores mean. Similarity is a ranking signal, not
               a probability; without this line the flag counts read as a
               plagiarism rate. */}
+          {measuredNote && (
+            <div className="border-t border-slate-200 px-5 py-3 text-xs leading-relaxed text-[var(--text-secondary)] dark:border-slate-800">
+              {measuredNote}
+            </div>
+          )}
+          {aiCheckNote && (
+            <div className="border-t border-slate-200 px-5 py-3 text-xs leading-relaxed text-slate-500 dark:border-slate-800 dark:text-slate-400">
+              {aiCheckNote}
+            </div>
+          )}
           {cohortNote && (
             <div className="border-t border-slate-200 px-5 py-3 text-xs leading-relaxed text-slate-500 dark:border-slate-800 dark:text-slate-400">
               {cohortNote}
@@ -1168,11 +1205,11 @@ export default function ResultsPage() {
           </button>
         </div>
 
-        {/* ── Ranked Suspicious Pairs Table ──────────────────────────────────── */}
+        {/* ── Compared pairs table ─────────────────────────────────────────────── */}
         {!(drawerOpen && activeResult) && (
           <Card className="overflow-hidden">
             <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3 dark:border-slate-800">
-              <h2 className="text-sm font-semibold text-slate-950 dark:text-white">Suspicious Pairs — Ranked</h2>
+              <h2 className="text-sm font-semibold text-slate-950 dark:text-white">Compared pairs</h2>
               <div className="text-xs text-slate-500 dark:text-slate-400">
                 {tableData.length} of {results.length} pairs shown
                 {hiddenPairs > 0 && (
@@ -1194,7 +1231,7 @@ export default function ResultsPage() {
                   </button>
                 )}
                 {tableData.length > 0 && (
-                  <span className="ml-2 text-slate-400 dark:text-slate-600">· click to open · J/K to navigate</span>
+                  <span className="ml-2 text-slate-500 dark:text-slate-400">· Open a pair to review it</span>
                 )}
               </div>
             </div>
@@ -1236,7 +1273,7 @@ export default function ResultsPage() {
             ) : (
               <div className="max-h-[520px] overflow-auto">
                 <table className="w-full min-w-[860px] table-fixed border-collapse text-sm">
-                  <caption className="sr-only">Pairs ranked by similarity</caption>
+                  <caption className="sr-only">Compared pairs, with score, band and review status</caption>
                   <thead className="sticky top-0 z-10 bg-slate-50 text-left text-xs font-semibold uppercase tracking-wider text-slate-600 dark:bg-slate-900/50 dark:text-slate-400">
                     <tr>
                       <th scope="col" className="w-12 px-4 py-3">#</th>
@@ -1403,13 +1440,10 @@ export default function ResultsPage() {
                     {typeof activeResult?.cohort_percentile === 'number' && (
                       <div className="flex items-center gap-2">
                         <span className="text-[10px] font-semibold uppercase tracking-[0.15em] text-slate-400 dark:text-slate-500">
-                          Cohort rank
+                          In this analysis
                         </span>
-                        <span
-                          className="font-mono text-sm font-semibold text-slate-700 dark:text-slate-200"
-                          title="Percentile among all pairs in this analysis"
-                        >
-                          P{Math.round(activeResult.cohort_percentile * 100)}
+                        <span className="text-sm font-semibold text-slate-700 dark:text-slate-200">
+                          Higher than {Math.round(activeResult.cohort_percentile * 100)}% of pairs
                         </span>
                       </div>
                     )}
@@ -1606,10 +1640,9 @@ export default function ResultsPage() {
                     <div>
                       <div className="text-sm font-semibold text-slate-950 dark:text-white">How this score was reached</div>
                       <div className="text-xs text-slate-500 dark:text-slate-400">
-                        The signals below are the independent checks that support this verdict.{' '}
                         {Object.keys(activeResult?.contributions || {}).length > 0
-                          ? 'They are the checks that raised this score, strongest first; checks the scoring model gives no weight are left out.'
-                          : 'A check is marked as contributing when its score crosses the alert threshold.'}
+                          ? 'The checks that raised this pair’s score, listed by how much each raised it. The percentage is that check’s own similarity, so a check lower in the list can show a higher percentage. Checks the scoring model gives no weight are left out.'
+                          : 'The checks whose own similarity crossed the alert threshold for this pair, highest first.'}
                       </div>
                     </div>
                   </div>
@@ -1658,8 +1691,8 @@ export default function ResultsPage() {
                       </div>
                     ) : (
                       <div className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-6 text-center text-sm text-slate-500 dark:border-slate-800 dark:bg-slate-900/40 dark:text-slate-400">
-                        No individual engine signal was above zero for this pair. Review the highlighted
-                        blocks and verdict context below for guidance.
+                        No check raised this pair’s score. The Evidence Blocks and Side-by-side tabs show
+                        the code itself.
                       </div>
                     )}
                   </div>
@@ -1734,7 +1767,7 @@ export default function ResultsPage() {
                   )}
                   {(activeResult?.matching_blocks?.length || 0) === 0 && (
                     <div className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-6 text-center text-sm text-slate-500 dark:border-slate-800 dark:bg-slate-900/40 dark:text-slate-400">
-                      No matching code blocks were isolated for this pair. The side-by-side view still shows full-source highlights.
+                      No matching code blocks were isolated for this pair. The Side-by-side tab still shows both files in full.
                     </div>
                   )}
                 </div>
@@ -1752,15 +1785,15 @@ export default function ResultsPage() {
                     <div className="flex flex-wrap gap-x-6 gap-y-2 text-xs text-slate-600 dark:text-slate-400">
                       <span className="flex items-center gap-2">
                         <span className="w-4 h-3 rounded-sm bg-red-500/60 border border-red-400"></span>
-                        Identical (exact copy)
+                        Identical lines
                       </span>
                       <span className="flex items-center gap-2">
                         <span className="w-4 h-3 rounded-sm bg-amber-500/50 border border-amber-400"></span>
-                        Renamed (renamed identifiers/literals)
+                        Same code, different names or values
                       </span>
                       <span className="flex items-center gap-2">
                         <span className="w-4 h-3 rounded-sm bg-blue-500/50 border border-blue-400"></span>
-                        Logic (modified or semantically similar)
+                        Same logic, different syntax
                       </span>
                     </div>
                   </div>
@@ -1859,7 +1892,7 @@ const BLOCK_STYLES = {
   logic: {
     border: 'border-blue-200 dark:border-blue-800/40',
     chip: 'bg-blue-100 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300',
-    label: 'uncommon logic match',
+    label: 'same logic, different syntax',
   },
 };
 

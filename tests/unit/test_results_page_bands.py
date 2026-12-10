@@ -66,3 +66,17 @@ def test_review_response_keeps_the_bands() -> None:
     assert (
         "similarity_bands: res.data?.similarity_bands ?? prev?.similarity_bands" in code
     )
+
+
+def test_false_flag_rate_comes_from_the_payload() -> None:
+    """The measured rate is read from the job, never typed into the page."""
+    code = _code()
+    assert "job?.similarity_bands?.measured" in code
+    for rate in ("1.5%", "11.1%", "2.3%", "0.015", "0.111"):
+        assert rate not in code, f"measured rate {rate} hard-coded in the page"
+
+
+def test_page_says_when_the_ai_check_did_not_run() -> None:
+    code = _code()
+    assert "!job.ai_detection.enabled" in code
+    assert "AI-authorship check: not run" in code
