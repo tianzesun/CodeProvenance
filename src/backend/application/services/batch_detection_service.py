@@ -104,18 +104,13 @@ MIN_EVIDENCE_TOKENS = 30
 def _risk_level(score: float) -> str:
     """Convert similarity score to review priority level.
 
-    0-35%: low review priority
-    35-65%: moderate review priority
-    65-85%: high review priority
-    85%+: critical review priority, requires corroborating evidence
+    The cut-offs live in ``engines.similarity.fp_baseline`` so the job payload
+    can send the same bands, with their measured false-flag rates, to the
+    results page.
     """
-    if score >= 0.85:
-        return "CRITICAL"
-    elif score >= 0.65:
-        return "HIGH"
-    elif score >= 0.35:
-        return "MEDIUM"
-    return "LOW"
+    from src.backend.engines.similarity.fp_baseline import risk_level
+
+    return risk_level(score)
 
 
 def _ranking_key(result: ComparisonResult) -> tuple[float, str, str]:

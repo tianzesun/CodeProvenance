@@ -1,0 +1,30 @@
+{
+  "measured_at": "2026-12-08",
+  "run_id": "CLASS_EVAL_20261208_113622",
+  "model_trained_at": "2026-12-08T10:05:42",
+  "method": "class_evaluation_runner on ConPlag: 21 contest problems as classes, full pipeline (class-shared code removed, post-model rules), each problem scored by a model fitted without it (leave-one-group-out)",
+  "reference_doc": "docs/BENCHMARK_WORK.md",
+  "corpus": {
+    "name": "conplag",
+    "description": "ConPlag: human-annotated pairs of Java contest solutions",
+    "copies": 251,
+    "innocent": 660
+  },
+  "bands": {
+    "high": {
+      "cutoff": 0.65,
+      "innocent_rate": 0.015,
+      "copies_rate": 0.438
+    },
+    "review": {
+      "cutoff": 0.35,
+      "innocent_rate": 0.111,
+      "copies_rate": 0.637
+    }
+  },
+  "caveats": [
+    "Java contest solutions; independent solutions to the same short Python exercise reach the high band about 3% of the time (0-9% by problem)",
+    "Innocent pairs are hand-picked same-problem solutions, so the review-band rate overstates what a typical class sees",
+    "Copies rewritten inside a student's own template or scaffolding are often missed by every engine"
+  ]
+}
