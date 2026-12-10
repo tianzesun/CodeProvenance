@@ -1,4 +1,4 @@
-# Current Focus (updated 9 December 2026)
+# Current Focus (updated 10 December 2026)
 
 **CURRENT MODE: Detection Honesty & Pilot Readiness** (post-case-loop phase)
 
@@ -173,11 +173,13 @@ as its UI.
    restore test. Approvals are user-side. Two decisions from PRs #73/#74 are also
    open: whether ~5 spot checks per analysis is an acceptable instructor workload,
    and whether the IRA covers exporting reviewed student work. Don't run the
-   review export on real data until both are settled.
+   review export on real data, or re-brief instructors, until both are settled.
 5. **Coverage feature fix: rejected** (`docs/OVERNIGHT_REPORT.md` § Held back):
    `#` comments still zero the `coverage` feature, but the patch was retrained and
    measured on 2026-11-23 against an unpatched control retrain and lost on both
-   corpora (Kaggle 0.872 vs 0.884, ConPlag 0.738 vs 0.741). Only the display fix
+   corpora (Kaggle 0.872 vs 0.884, ConPlag 0.738 vs 0.741). That test used the old
+   7-feature equal-weight recipe, not the 8-feature model promoted on 2026-12-08,
+   so it was never measured on the current model. Only the display fix
    (PR #52) stands; don't re-propose the patch. The remaining harm is the legacy
    fusion hard gate vetoing at coverage 0, which could be fixed separately.
 6. **Production calibrator file** (follow-up to PR #58): if the pilot host has
