@@ -698,9 +698,16 @@ export default function ResultsPage() {
   // evidence, and what was left out before comparing.
   const plainSummary = (() => {
     if (!activeResult) return '';
-    const cutoff = Math.round(getThreshold(job) * 100);
+    const threshold = getThreshold(job);
+    const cutoff = Math.round(threshold * 100);
+    // The backend flags on the raw score; comparing rounded percentages called a 49.6% pair
+    // "at or above" a 50% threshold. Just under it, one decimal keeps the sentence true.
+    const flagged = safeScore >= threshold;
+    const shownScore = !flagged && similarityDisplay >= cutoff
+      ? Math.floor(safeScore * 1000) / 10
+      : similarityDisplay;
     const parts = [
-      `This pair scored ${similarityDisplay}% overall, ${similarityDisplay >= cutoff ? 'at or above' : 'below'} the ${cutoff}% flag threshold.`,
+      `This pair scored ${shownScore}% overall, ${flagged ? 'at or above' : 'below'} the ${cutoff}% flag threshold.`,
     ];
     if (activeResult.spot_check) {
       parts.push('IntegrityDesk did not flag it. It is a spot check, chosen at random from the pairs just below the threshold: marking it Confirmed or Dismissed shows what the threshold misses.');
