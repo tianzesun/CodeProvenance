@@ -10444,9 +10444,9 @@ async def cancel_job(job_id: str, request: Request):
     broker revoke is used — none exists that works on the threads pool.
     """
     _require_current_user(request, admin_only=True)
-    job = _get_job(job_id)
-    if not job:
-        raise HTTPException(status_code=404, detail="Job not found")
+    # An admin reaches only their own organization's jobs, as everywhere else;
+    # the role check alone let one workspace's admin stop another's analysis.
+    job = _require_job_access(job_id, request)
     status = str(job.get("status") or "")
     if status == "cancelled":
         return JSONResponse(

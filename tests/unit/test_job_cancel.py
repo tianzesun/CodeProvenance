@@ -124,6 +124,26 @@ class TestCancelJobEndpoint:
         response = client.post(f"/api/jobs/{job_id}/cancel", cookies=_cookie_jar())
         assert response.status_code == 409
 
+    def test_admin_cannot_cancel_another_workspaces_job(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """An admin of one workspace gets 404 for another workspace's job, which keeps running."""
+        with SessionLocal() as db:
+            own = _make_tenant(db, "own")
+            other = _make_tenant(db, "other")
+            own_tenant_id = str(own.id)
+            job_id = _make_job(db, other.id, "queued", "x1")
+        monkeypatch.setattr(
+            server,
+            "_authenticate_request",
+            lambda *a, **k: {"id": "admin-1", "role": "admin", "tenant_id": own_tenant_id},
+        )
+        client = TestClient(server.app)
+        response = client.post(f"/api/jobs/{job_id}/cancel", cookies=_cookie_jar())
+        assert response.status_code == 404
+        with SessionLocal() as db:
+            assert db.query(Job).filter(Job.id == job_id).first().status == "queued"
+
     def test_cancel_requires_admin(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Test that professors cannot cancel jobs."""
         monkeypatch.setattr(server, "_authenticate_request", _fake_professor)
