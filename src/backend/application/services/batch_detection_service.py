@@ -167,6 +167,51 @@ def _logic_flow_tokens(code: str) -> list[str]:
     return normalized_tokens
 
 
+#: Upload extensions whose comments start with ``//`` or ``/*``, by the language name
+#: ``CodeNormalizer`` takes. Anything else keeps the Python default (``#`` comments).
+_SLASH_COMMENT_LANGUAGES = {
+    ".java": "java",
+    ".c": "c",
+    ".h": "c",
+    ".cpp": "cpp",
+    ".cc": "cpp",
+    ".cxx": "cpp",
+    ".hpp": "cpp",
+    ".hh": "cpp",
+    ".cs": "csharp",
+    ".js": "javascript",
+    ".jsx": "javascript",
+    ".ts": "typescript",
+    ".tsx": "typescript",
+    ".go": "go",
+    ".rs": "rust",
+    ".kt": "kotlin",
+    ".swift": "swift",
+    ".scala": "scala",
+    ".php": "php",
+    ".dart": "dart",
+}
+
+
+def _class_language(names: Iterable[str]) -> str:
+    """The language starter-code removal should read a class in, from its file names.
+
+    The remover parsed every class as Python, so in a Java or C class a starter
+    line with a trailing ``// comment`` kept the comment as code, no longer
+    matched the student's copy of the line, and the handout stayed in: two
+    students who both built on it scored CRITICAL. The most common extension
+    decides; a class with no C-family majority stays Python.
+    """
+    counts: dict[str, int] = {}
+    for name in names:
+        suffix = Path(str(name)).suffix.lower()
+        counts[suffix] = counts.get(suffix, 0) + 1
+    if not counts:
+        return "python"
+    suffix = max(sorted(counts), key=lambda key: counts[key])
+    return _SLASH_COMMENT_LANGUAGES.get(suffix, "python")
+
+
 def _strip_comments(code: str) -> str:
     """Remove comments before structural token comparison."""
     code = re.sub(r"#.*?$", "", code, flags=re.MULTILINE)
@@ -463,13 +508,19 @@ class BatchDetectionService:
         if cohort is not None:
             cohort = [_bom_free(source) for source in cohort]
 
+        language = _class_language(submissions)
         if self.infer_common_code:
             from src.backend.engines.mvp.starter_code import StarterCodeRemover
 
             self.starter_remover = StarterCodeRemover.from_cohort(
                 submissions.values() if cohort is None else cohort,
                 self.starter_sources,
+                language,
             )
+        elif self.starter_sources and language != "python":
+            from src.backend.engines.mvp.starter_code import StarterCodeRemover
+
+            self.starter_remover = StarterCodeRemover(self.starter_sources, language)
         # Sorted, not upload order: a few features (coverage, ast) depend on which
         # file comes first, so the same pair could score differently on re-upload.
         if pairs is None:

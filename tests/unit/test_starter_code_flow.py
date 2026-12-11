@@ -102,3 +102,49 @@ def test_ingest_folder_applies_starter_removal_filtered_source(tmp_path):
 
     assert submissions["A.py"] == "x = 1"
     assert "template" not in submissions["A.py"]
+
+
+JAVA_STARTER = (
+    "import java.util.Scanner;\n"
+    "public class Main {\n"
+    "    public static void main(String[] args) {\n"
+    "        Scanner sc = new Scanner(System.in); // read from standard input\n"
+    "        int n = sc.nextInt(); // number of items\n"
+    "        int[] values = new int[n]; // the items\n"
+    "        for (int i = 0; i < n; i++) values[i] = sc.nextInt(); // fill them\n"
+)
+JAVA_HANDOUT = "".join(
+    line.split(" //")[0] + "\n" for line in JAVA_STARTER.splitlines()
+)
+
+
+def test_java_starter_with_comments_is_removed(monkeypatch):
+    """A Java handout with ``//`` comments is removed from copies that drop them."""
+    _install_no_embedding(monkeypatch)
+    submissions = {
+        "alice.java": JAVA_HANDOUT
+        + "        long total = 0;\n        for (int v : values) total += v;\n"
+        + "        System.out.println(total);\n    }\n}\n",
+        "bob.java": JAVA_HANDOUT
+        + "        int best = values[0];\n        for (int v : values) best = Math.max(best, v);\n"
+        + "        System.out.println(best);\n    }\n}\n",
+    }
+
+    for infer in (False, True):
+        result = BatchDetectionService(
+            threshold=0.5, starter_sources=[JAVA_STARTER], infer_common_code=infer
+        ).compare_all_pairs(submissions)[0]
+
+        assert "sc.nextInt()" not in result.code_a, infer
+        assert "Scanner sc" not in result.code_b, infer
+
+
+def test_class_language_follows_the_most_common_extension():
+    """C-family classes read ``//`` comments; anything else stays Python."""
+    from src.backend.application.services.batch_detection_service import _class_language
+
+    assert _class_language(["a.java", "b.java", "notes.py"]) == "java"
+    assert _class_language(["a.CPP", "b.cc"]) == "cpp"
+    assert _class_language(["a.py", "b.py"]) == "python"
+    assert _class_language(["a.rb", "b.rb"]) == "python"
+    assert _class_language([]) == "python"
