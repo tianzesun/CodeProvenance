@@ -881,11 +881,12 @@ export default function ResultsPage() {
       : previousTerm.note || null
     : null;
   // Uploaded files that were never compared (unsupported type, a zip inside the
-  // zip): a student whose work only came in that form is otherwise just missing.
+  // zip, a submission with no code): a student whose work only came in that form
+  // is otherwise just missing.
   const skippedFiles = job?.skipped_files;
   const skippedCount = Number(skippedFiles?.count) || 0;
   const skippedFilesNote = skippedCount > 0
-    ? `${skippedCount} uploaded file${skippedCount === 1 ? ' was' : 's were'} not compared (an unsupported file type, or an archive inside the upload): ${(skippedFiles.files || []).slice(0, 5).map((file) => file.path).join(', ')}${skippedCount > 5 ? ', …' : ''}. Extract nested archives and upload again if those files hold student work.`
+    ? `${skippedCount} uploaded file${skippedCount === 1 ? ' was' : 's were'} not compared (an unsupported file type, an archive inside the upload, or a file with no code): ${(skippedFiles.files || []).slice(0, 5).map((file) => file.path).join(', ')}${skippedCount > 5 ? ', …' : ''}. Extract nested archives and upload again if those files hold student work; a submission with no code has nothing to compare.`
     : null;
   // Pairs the engines could not score are not in the table; say which, or a
   // missing pair reads as "not similar".
