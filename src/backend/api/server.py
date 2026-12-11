@@ -659,6 +659,25 @@ def _skipped_files_summary(skipped: list[dict[str, str]]) -> dict[str, Any] | No
     return {"count": len(skipped), "files": skipped[:MAX_SKIPPED_FILES_LISTED]}
 
 
+def _merge_skipped_files(
+    summary: dict[str, Any] | None, skipped: list[dict[str, str]]
+) -> dict[str, Any] | None:
+    """Add entries to a job's skipped-file summary, keeping the count exact.
+
+    Args:
+        summary: The job's existing ``skipped_files`` value, or None.
+        skipped: New entries from ``_note_skipped_file`` or ``_read_files_from_dir``.
+
+    Returns:
+        The combined summary, or None when there is still nothing skipped.
+    """
+    if not skipped:
+        return summary
+    listed = list((summary or {}).get("files") or [])
+    count = int((summary or {}).get("count") or len(listed)) + len(skipped)
+    return {"count": count, "files": (listed + skipped)[:MAX_SKIPPED_FILES_LISTED]}
+
+
 def _check_submission_size(filename: str, content: bytes) -> str | None:
     """Validate one submission against the per-file upload limits.
 
@@ -2686,7 +2705,10 @@ def _student_folder_depth(paths: list[PathLib]) -> int:
 
 
 def _read_files_from_dir(
-    directory: PathLib, *, group_folders: bool = True
+    directory: PathLib,
+    *,
+    group_folders: bool = True,
+    skipped: list[dict[str, str]] | None = None,
 ) -> dict[str, str]:
     """Read submissions; each student folder is one submission.
 
@@ -2696,8 +2718,15 @@ def _read_files_from_dir(
     a folder are joined into one submission named after it (``alice.py``). A
     wrapper folder shared by every file (``A1/alice/...``) is not a student, and
     files at the top level keep their file names.
+
+    Files with no code (empty, or 10 characters or fewer) are not compared. When
+    ``skipped`` is given, each such file that was a whole submission on its own
+    is recorded there (reason ``"empty"``): that student used to vanish from the
+    results without a word, while an empty file beside a student's other files
+    is just left out of their submission.
     """
     files: dict[PathLib, str] = {}
+    empty: list[PathLib] = []
     # One walk filtered by _is_code_file: globbing "*{ext}" per extension was
     # case-sensitive, so "Alice.PY" passed the upload check and was then dropped.
     for f in sorted(directory.rglob("*")):
@@ -2718,13 +2747,22 @@ def _read_files_from_dir(
             continue
         if len(content.strip()) > 10:
             files[relative] = content
+        else:
+            empty.append(relative)
 
     folders: dict[tuple[str, ...], list[PathLib]] = defaultdict(list)
+    depth = 0
     if group_folders and files:
         depth = _student_folder_depth(list(files))
         for path in files:
             if len(path.parts) > depth + 1:
                 folders[path.parts[: depth + 1]].append(path)
+    if skipped is not None:
+        for path in empty:
+            in_student_folder = group_folders and len(path.parts) > depth + 1
+            if in_student_folder and path.parts[: depth + 1] in folders:
+                continue  # the student's other files are still compared
+            skipped.append({"path": path.as_posix(), "reason": "empty"})
 
     submissions = {}
     grouped = {path for paths in folders.values() for path in paths}
@@ -9635,7 +9673,12 @@ async def _run_analysis_in_workspace(
                 bool(settings_payload.get("source_scan_enabled")),
             ),
         )
-        submissions = _read_files_from_dir(job_dir)
+        empty_files: list[dict[str, str]] = []
+        submissions = _read_files_from_dir(job_dir, skipped=empty_files)
+        if empty_files:
+            _jobs[job_id]["skipped_files"] = _merge_skipped_files(
+                _jobs[job_id].get("skipped_files"), empty_files
+            )
         if len(submissions) < 2:
             # Fail the job visibly. Deleting it from the cache left job.json at
             # "processing", which later read as "the backend restarted".

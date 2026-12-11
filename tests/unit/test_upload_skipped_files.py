@@ -146,3 +146,44 @@ def test_analysis_rebuild_keeps_the_skipped_files(monkeypatch, tmp_path) -> None
 
     assert server._jobs[job_id]["status"] == "failed"
     assert server._jobs[job_id]["skipped_files"] == recorded
+
+
+def test_a_submission_with_no_code_is_named_not_dropped(tmp_path) -> None:
+    """An empty student folder or file is listed; an empty file beside real work is not."""
+    (tmp_path / "alice").mkdir()
+    (tmp_path / "alice" / "main.py").write_text(CODE)
+    (tmp_path / "alice" / "__init__.py").write_text("")
+    (tmp_path / "bob").mkdir()
+    (tmp_path / "bob" / "main.py").write_text(CODE.replace("values", "items"))
+    (tmp_path / "carol").mkdir()
+    (tmp_path / "carol" / "main.py").write_text("   \n")
+    skipped: list[dict[str, str]] = []
+
+    submissions = server._read_files_from_dir(tmp_path, skipped=skipped)
+
+    assert sorted(submissions) == ["alice.py", "bob.py"]
+    assert skipped == [{"path": "carol/main.py", "reason": "empty"}]
+
+
+def test_a_loose_empty_file_is_named(tmp_path) -> None:
+    """A top-level upload of separate files lists the one with no code."""
+    (tmp_path / "a.py").write_text(CODE)
+    (tmp_path / "b.py").write_text(CODE.replace("values", "items"))
+    (tmp_path / "c.py").write_text("")
+    skipped: list[dict[str, str]] = []
+
+    assert sorted(server._read_files_from_dir(tmp_path, skipped=skipped)) == ["a.py", "b.py"]
+    assert skipped == [{"path": "c.py", "reason": "empty"}]
+
+
+def test_empty_files_join_the_job_skipped_list() -> None:
+    """Merging keeps the upload's entries first and the count exact."""
+    upload = {"count": 1, "files": [{"path": "x.mjs", "reason": "unsupported_type"}]}
+    empty = [{"path": "c.py", "reason": "empty"}]
+
+    assert server._merge_skipped_files(upload, empty) == {
+        "count": 2,
+        "files": upload["files"] + empty,
+    }
+    assert server._merge_skipped_files(None, empty) == {"count": 1, "files": empty}
+    assert server._merge_skipped_files(None, []) is None
