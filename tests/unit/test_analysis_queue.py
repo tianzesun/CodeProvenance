@@ -181,6 +181,93 @@ class TestRunUploadAnalysisTask:
         assert user["is_guest"] is True
         assert server._guest_job_flags(user)["guest"] is True
 
+    def test_the_worker_sees_what_the_uploader_can_reach(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, job_tenant_id: str
+    ) -> None:
+        """Only the id and workspace cross the broker. The worker used to run the
+        job with just those, so a course a colleague shared with the whole
+        organization was out of reach of previous-term matching on Celery, though
+        the same upload run in-process reached it."""
+        import uuid
+
+        from src.backend.api import server
+        from src.backend.application.services import sharing
+        from src.backend.config.database import SessionLocal
+        from src.backend.models.database import (
+            Course,
+            CourseInstructor,
+            Organization,
+            ResourceShare,
+            User,
+        )
+        from src.backend.workers.analysis_tasks import run_upload_analysis
+
+        org, owner, colleague, course = (str(uuid.uuid4()) for _ in range(4))
+        with SessionLocal() as db:
+            db.add(Organization(id=org, name=f"Worker scope test {org}"))
+            db.flush()
+            for person in (owner, colleague):
+                db.add(
+                    User(
+                        id=person,
+                        organization_id=org,
+                        tenant_id=job_tenant_id,
+                        email=f"wq-{person}@example.com",
+                        full_name="Prof",
+                        password_hash="x",
+                        role="professor",
+                        is_active=True,
+                    )
+                )
+            db.flush()
+            db.add(Course(id=course, organization_id=org, name="Intro", code="CSC108"))
+            db.flush()
+            db.add(CourseInstructor(course_id=course, user_id=colleague, role="primary"))
+            db.commit()
+            sharing.set_sharing(
+                db,
+                "course",
+                course,
+                sharer={"id": colleague, "organization_id": org},
+                workspace=True,
+                user_ids=[],
+            )
+
+        calls: list[tuple[Any, ...]] = []
+
+        async def _fake_run_analysis(*args: Any, **kwargs: Any) -> None:
+            calls.append(args)
+
+        monkeypatch.setattr(server, "_run_analysis", _fake_run_analysis)
+        try:
+            run_upload_analysis.run(
+                job_id="job-scope",
+                job_dir=str(tmp_path),
+                owner_user_id=owner,
+                tenant_id=job_tenant_id,
+            )
+            user = calls[0][7]
+            with SessionLocal() as db:
+                reach = sharing.access_scope(db, user).course_ids
+        finally:
+            with SessionLocal() as db:
+                db.query(ResourceShare).filter(
+                    ResourceShare.resource_id == course
+                ).delete(synchronize_session=False)
+                db.query(CourseInstructor).filter(
+                    CourseInstructor.course_id == course
+                ).delete(synchronize_session=False)
+                db.query(Course).filter(Course.id == course).delete()
+                db.query(User).filter(User.id.in_([owner, colleague])).delete(
+                    synchronize_session=False
+                )
+                db.query(Organization).filter(Organization.id == org).delete()
+                db.commit()
+
+        assert user["id"] == owner and user["tenant_id"] == job_tenant_id
+        assert user["organization_id"] == org and user["role"] == "professor"
+        assert course in reach
+
     def test_server_import_failure_marks_the_job_failed(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:

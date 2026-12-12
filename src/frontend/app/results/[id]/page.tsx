@@ -877,7 +877,7 @@ export default function ResultsPage() {
   const previousTerm = job?.previous_term;
   const previousTermNote = previousTerm
     ? (previousTerm.offerings || []).length > 0
-      ? `Also compared with ${previousTerm.archived_submissions || 0} submission${previousTerm.archived_submissions === 1 ? '' : 's'} from ${(previousTerm.offerings || []).join(', ')}: ${previousTerm.matches || 0} match${previousTerm.matches === 1 ? '' : 'es'} at or above the threshold. Earlier submissions appear in pairs with their course and term in brackets.`
+      ? `Also compared with ${previousTerm.archived_submissions || 0} submission${previousTerm.archived_submissions === 1 ? '' : 's'} from ${(previousTerm.offerings || []).join(', ')}: ${previousTerm.matches || 0} match${previousTerm.matches === 1 ? '' : 'es'} at or above the threshold. Earlier submissions appear in pairs with their course, term and assignment in brackets.`
       : previousTerm.note || null
     : null;
   // Uploaded files that were never compared (unsupported type, a zip inside the

@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import uuid
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -60,6 +61,37 @@ def _mark_failed_without_server(job_id: str) -> None:
             metadata_path.write_text(json.dumps(stored, indent=2), encoding="utf-8")
     except Exception:
         logger.warning("Could not mark job %s failed on disk", job_id, exc_info=True)
+
+
+def _owner_profile(owner_user_id: str) -> dict[str, Any]:
+    """The uploader's organization, role and email, read back from ``users``.
+
+    Only the id and workspace cross the broker, but the analysis resolves what
+    the uploader can reach (previous-term matching reads the courses they
+    teach or that were shared with them or their organization, and an admin
+    reaches the organization's courses). Without these fields a Celery run saw
+    less than the same upload run in-process. Returns ``{}`` when the user
+    cannot be read; the job then runs with the id and workspace alone.
+    """
+    try:
+        uuid.UUID(str(owner_user_id))
+    except ValueError:
+        return {}
+    try:
+        from src.backend.config.database import SessionLocal
+        from src.backend.models.database import User
+
+        with SessionLocal() as db:
+            user = db.get(User, str(owner_user_id))
+            if user is None:
+                return {}
+            profile: dict[str, Any] = {"role": user.role, "email": user.email}
+            if user.organization_id is not None:
+                profile["organization_id"] = str(user.organization_id)
+            return profile
+    except Exception:
+        logger.warning("Could not read the uploader of a queued job", exc_info=True)
+        return {}
 
 
 @celery_app.task(
@@ -128,6 +160,8 @@ def run_upload_analysis(
         current_user = {"id": owner_user_id, "tenant_id": tenant_id}
         if is_guest:
             current_user["is_guest"] = True
+        elif owner_user_id:
+            current_user.update(_owner_profile(owner_user_id))
 
     # Cooperative cancellation: a job killed while queued (or redelivered
     # after a lost worker) must die here, before any heavy work. The flag
