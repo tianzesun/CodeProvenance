@@ -159,7 +159,7 @@ def load_archive(
         for c in courses
     }
     rows = (
-        db.query(Job.id, Assignment.course_id)
+        db.query(Job.id, Assignment.course_id, Assignment.id, Assignment.name)
         .join(Assignment, Job.assignment_id == Assignment.id)
         .filter(
             Assignment.course_id.in_(list(labels)),
@@ -172,8 +172,21 @@ def load_archive(
     )
 
     archive = Archive()
-    for job_id, course_id in rows:
-        label = labels.get(str(course_id), "Earlier course")
+    # Names are keyed by assignment, not just by offering: two assignments of
+    # one offering both hold ``alice.py``, and one used to overwrite the other.
+    # Rows are newest first, so a re-run of an assignment keeps its newest files.
+    assignment_labels: dict[str, str] = {}
+    for job_id, course_id, row_assignment_id, assignment_name in rows:
+        offering = labels.get(str(course_id), "Earlier course")
+        label = assignment_labels.get(str(row_assignment_id))
+        if label is None:
+            base = ", ".join(
+                p for p in (offering, (assignment_name or "").strip()) if p
+            )
+            label, n = base, 2
+            while label in assignment_labels.values():
+                label, n = f"{base} ({n})", n + 1
+            assignment_labels[str(row_assignment_id)] = label
         try:
             files = read_job_files(str(job_id))
         except OSError:
@@ -182,10 +195,13 @@ def load_archive(
         for name, code in files.items():
             if len(archive.sources) >= MAX_ARCHIVE_FILES:
                 break
-            archive.sources[f"[{label}] {Path(name).as_posix()}"] = code
+            key = f"[{label}] {Path(name).as_posix()}"
+            if key in archive.sources:
+                continue
+            archive.sources[key] = code
             added = True
-        if added and label not in archive.offerings:
-            archive.offerings.append(label)
+        if added and offering not in archive.offerings:
+            archive.offerings.append(offering)
     if not archive.sources:
         archive.note = "Earlier offerings have no stored submissions to compare with."
     return archive

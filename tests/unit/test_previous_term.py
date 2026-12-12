@@ -1,6 +1,7 @@
 """Previous-term matching: prefilter, archive scope, and the comparison pass."""
 
 import uuid
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -165,6 +166,8 @@ def offerings(job_tenant_id):
             },
             "assignment": assignments["now"],
             "job": jobs["now"],
+            "jobs": jobs,
+            "files": files,
             "read": lambda job_id: files.get(job_id, {}),
         }
     finally:
@@ -203,7 +206,7 @@ def _archive(offerings, mode):
 def test_same_course_reads_only_earlier_offerings_you_can_open(offerings) -> None:
     archive = _archive(offerings, "same_course_only")
 
-    assert list(archive.sources) == ["[csc108 Fall 2025] old.py"]
+    assert list(archive.sources) == ["[csc108 Fall 2025, A1] old.py"]
     assert archive.offerings == ["csc108 Fall 2025"]
 
 
@@ -211,13 +214,60 @@ def test_all_courses_widens_to_other_codes_but_not_unshared_ones(offerings) -> N
     archive = _archive(offerings, "all_historical_courses")
 
     assert set(archive.sources) == {
-        "[csc108 Fall 2025] old.py",
-        "[CSC148 Winter 2026] stack.py",
+        "[csc108 Fall 2025, A1] old.py",
+        "[CSC148 Winter 2026, A1] stack.py",
     }
 
 
 def test_off_reads_nothing(offerings) -> None:
     assert _archive(offerings, "off").sources == {}
+
+
+def test_each_earlier_assignment_keeps_its_own_submissions(offerings) -> None:
+    """Two assignments of one earlier offering, each with an ``alice.py``.
+
+    Both used to be stored under ``[csc108 Fall 2025] alice.py``, so one
+    assignment's work silently replaced the other's and was never compared.
+    A re-run of the same assignment still counts once (its newest run).
+    """
+    with SessionLocal() as db:
+        fall_job = db.get(Job, offerings["jobs"]["fall"])
+        fall_course = db.get(Assignment, fall_job.assignment_id).course_id
+        a2 = str(uuid.uuid4())
+        db.add(Assignment(id=a2, course_id=fall_course, name="A2"))
+        db.flush()
+        extra = {key: f"pt-{uuid.uuid4().hex[:12]}" for key in ("a2", "a2_rerun")}
+        now = datetime.now(timezone.utc)
+        for key, created in (("a2", now - timedelta(days=1)), ("a2_rerun", now)):
+            db.add(
+                Job(
+                    id=extra[key],
+                    tenant_id=fall_job.tenant_id,
+                    name="pt",
+                    status="completed",
+                    assignment_id=a2,
+                    created_at=created,
+                )
+            )
+        db.commit()
+    offerings["files"][offerings["jobs"]["fall"]] = {"alice.py": REUSED}
+    offerings["files"][extra["a2"]] = {"alice.py": "old a2"}
+    offerings["files"][extra["a2_rerun"]] = {"alice.py": OTHER}
+    try:
+        archive = _archive(offerings, "same_course_only")
+    finally:
+        with SessionLocal() as db:
+            db.query(Job).filter(Job.id.in_(list(extra.values()))).delete(
+                synchronize_session=False
+            )
+            db.query(Assignment).filter(Assignment.id == a2).delete()
+            db.commit()
+
+    assert archive.sources == {
+        "[csc108 Fall 2025, A1] alice.py": REUSED,
+        "[csc108 Fall 2025, A2] alice.py": OTHER,
+    }
+    assert archive.offerings == ["csc108 Fall 2025"]
 
 
 def test_a_job_finds_its_reused_submission(monkeypatch) -> None:
