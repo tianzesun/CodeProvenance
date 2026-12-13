@@ -2657,6 +2657,9 @@ def _unique_child_path(root_dir: PathLib, relative_path: PathLib) -> PathLib:
         counter += 1
 
 
+_LONE_CARRIAGE_RETURN = re.compile(r"\r(?!\n)")
+
+
 def _decode_submission(raw: bytes) -> str:
     """Decode an uploaded source file without silently losing its text.
 
@@ -2667,13 +2670,18 @@ def _decode_submission(raw: bytes) -> str:
     being dropped. A UTF-8 byte-order mark is removed here too: scoring strips one
     only at the start of a submission, so a BOM on the second file of a student
     folder survived the join and moved the AI score (0.176 to 0.136 in a probe).
+    A lone carriage return (old Mac line endings) becomes a line break: nothing
+    downstream splits on it, so such a file was one line, and a copy that opened
+    with a ``#`` comment scored 0.0 against its original. CRLF is left alone.
     """
     if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
-        return raw.decode("utf-16", errors="replace")
-    try:
-        return raw.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        return raw.decode("cp1252", errors="replace")
+        text = raw.decode("utf-16", errors="replace")
+    else:
+        try:
+            text = raw.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            text = raw.decode("cp1252", errors="replace")
+    return _LONE_CARRIAGE_RETURN.sub("\n", text)
 
 
 def _student_folder_depth(paths: list[PathLib]) -> int:

@@ -250,6 +250,47 @@ def test_utf16_and_cp1252_files_keep_their_code(tmp_path) -> None:
     }
 
 
+def test_old_mac_line_endings_become_line_breaks(tmp_path) -> None:
+    """A file saved with bare CR line endings reads as lines, not one long line.
+
+    Nothing downstream treats a lone ``\r`` as a line break, so a copy saved
+    that way that opened with a ``#`` comment was a single comment: it scored
+    0.0 against the original it was copied from. CRLF files are left as they are.
+    """
+    from src.backend.application.services.batch_detection_service import (
+        BatchDetectionService,
+    )
+
+    source = (
+        "# Lab 2: merge two sorted lists\n"
+        "def merge(left, right):\n"
+        "    out = []\n"
+        "    while left and right:\n"
+        "        if left[0] <= right[0]:\n"
+        "            out.append(left.pop(0))\n"
+        "        else:\n"
+        "            out.append(right.pop(0))\n"
+        "    return out + left + right\n"
+    )
+    (tmp_path / "alice.py").write_bytes(source.encode("utf-8"))
+    (tmp_path / "bob.py").write_bytes(source.replace("\n", "\r").encode("utf-8"))
+    (tmp_path / "carol.py").write_bytes(source.replace("\n", "\r\n").encode("utf-8"))
+    (tmp_path / "dan.py").write_text(
+        "def total(values):\n    return sum(values)\n", encoding="utf-8"
+    )
+
+    submissions = server._read_files_from_dir(tmp_path)
+
+    assert submissions["bob.py"] == source
+    assert submissions["carol.py"] == source.replace("\n", "\r\n")
+    results = BatchDetectionService().compare_all_pairs(
+        {name: submissions[name] for name in ("alice.py", "bob.py", "dan.py")},
+        use_parallel=False,
+    )
+    copy = next(r for r in results if {r.file_a, r.file_b} == {"alice.py", "bob.py"})
+    assert copy.score > 0.9
+
+
 def test_byte_order_mark_never_lands_inside_a_joined_submission(tmp_path) -> None:
     """A BOM on a student's second file must not survive the folder join."""
     (tmp_path / "alice").mkdir()
