@@ -625,6 +625,8 @@ export default function AIDetectorReportPage() {
   // The header used one number and the Key Findings card another, computed separately.
   const highestScore = num(ai.highest_score) !== null ? clamp01(ai.highest_score) : (topSubmission?._prob ?? 0);
   const overallTone = riskTone(highestScore);
+  // Every file was too short or failed: the 0 above is a placeholder, not a clean result.
+  const nothingScored = allSubmissions.length > 0 && allSubmissions.every((s) => s.error);
 
   const withoutBinoculars = allSubmissions.filter((s) => !hasBinoculars(s)).length;
 
@@ -722,7 +724,9 @@ export default function AIDetectorReportPage() {
   // Review priority (a triage order). This was "Recommended Action: Schedule Review / Monitor / No Action",
   // which told the reader what to do from the score alone, and "No Action — Within normal range" offered false
   // reassurance, since the detector misses assisted code too.
-  const priority = highestScore >= 0.7 ? 'Higher' : highestScore >= 0.4 ? 'Moderate' : 'Lower';
+  const priority = nothingScored
+    ? 'Not scored'
+    : highestScore >= 0.7 ? 'Higher' : highestScore >= 0.4 ? 'Moderate' : 'Lower';
 
   return (
     <DashboardLayout>
@@ -768,10 +772,12 @@ export default function AIDetectorReportPage() {
           action={
             <div className="no-print flex flex-wrap items-center gap-2">
               <div
-                className={`inline-flex items-center gap-2 rounded-full px-2.5 py-1 text-xs font-semibold ${overallTone.badge}`}
+                className={`inline-flex items-center gap-2 rounded-full px-2.5 py-1 text-xs font-semibold ${
+                  nothingScored ? 'bg-slate-100 text-slate-600 dark:bg-slate-800 dark:text-slate-300' : overallTone.badge
+                }`}
               >
-                <RiskIcon score={highestScore} size={14} />
-                Highest {formatPercent(highestScore)}
+                {!nothingScored && <RiskIcon score={highestScore} size={14} />}
+                {nothingScored ? 'Not scored' : `Highest ${formatPercent(highestScore)}`}
               </div>
               <a
                 href={`/report/${encId}/ai-originality-pdf`}
@@ -813,10 +819,10 @@ export default function AIDetectorReportPage() {
                     </div>
                     {/* The colour here came from an expression where an object was compared with 0.7 and `||`
                         bound tighter than `>=`, so it was amber for any non-zero score. It now follows the score. */}
-                    <div className={`mt-1 text-lg font-bold ${riskTone(highestScore).text}`}>
-                      {formatPercent(highestScore)}
+                    <div className={`mt-1 text-lg font-bold ${nothingScored ? 'text-slate-500 dark:text-slate-400' : riskTone(highestScore).text}`}>
+                      {nothingScored ? '—' : formatPercent(highestScore)}
                     </div>
-                    {topSubmission?.name && (
+                    {topSubmission?.name && !nothingScored && (
                       <div className="mt-1 truncate text-xs text-slate-500 dark:text-slate-400" title={topSubmission.name}>{topSubmission.name}</div>
                     )}
                     {calibration !== null && (
