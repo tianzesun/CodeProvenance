@@ -57,7 +57,8 @@ def spot_checks(
         ``{(min(file_a, file_b), max(file_a, file_b)): probability}``; empty when no
         pair falls in the window.
     """
-    lower = threshold - window
+    # Rounded: 0.65 - 0.2 is 0.45000000000000007, which left a stored 0.450 out.
+    lower = round(threshold - window, 9)
     zone = sorted(
         {
             (min(a, b), max(a, b))

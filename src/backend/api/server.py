@@ -2657,6 +2657,9 @@ def _unique_child_path(root_dir: PathLib, relative_path: PathLib) -> PathLib:
         counter += 1
 
 
+_LONE_CARRIAGE_RETURN = re.compile(r"\r(?!\n)")
+
+
 def _decode_submission(raw: bytes) -> str:
     """Decode an uploaded source file without silently losing its text.
 
@@ -2667,13 +2670,18 @@ def _decode_submission(raw: bytes) -> str:
     being dropped. A UTF-8 byte-order mark is removed here too: scoring strips one
     only at the start of a submission, so a BOM on the second file of a student
     folder survived the join and moved the AI score (0.176 to 0.136 in a probe).
+    A lone carriage return (old Mac line endings) becomes a line break: nothing
+    downstream splits on it, so such a file was one line, and a copy that opened
+    with a ``#`` comment scored 0.0 against its original. CRLF is left alone.
     """
     if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
-        return raw.decode("utf-16", errors="replace")
-    try:
-        return raw.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        return raw.decode("cp1252", errors="replace")
+        text = raw.decode("utf-16", errors="replace")
+    else:
+        try:
+            text = raw.decode("utf-8-sig")
+        except UnicodeDecodeError:
+            text = raw.decode("cp1252", errors="replace")
+    return _LONE_CARRIAGE_RETURN.sub("\n", text)
 
 
 def _student_folder_depth(paths: list[PathLib]) -> int:
@@ -9038,43 +9046,49 @@ async def get_analytics_overview(request: Request) -> dict[str, Any]:
         # a course_instructors row ties them to. One policy, one implementation.
         visible_ids = academic_access.visible_course_id_query(db, current_user)
         courses = db.query(Course).filter(Course.id.in_(visible_ids)).all()
-        if not courses:
+        org_id = current_user.get("organization_id") or current_user.get("tenant_id")
+        if not courses and not org_id:
             # Nothing visible → honest empty series rather than fabricated data.
             return _empty_analytics_overview()
 
-        course_ids = [c.id for c in courses]
         course_by_id = {c.id: c for c in courses}
-
-        if course_ids:
-            assignments = (
-                db.query(Assignment).filter(Assignment.course_id.in_(course_ids)).all()
-            )
-            # Cases carry their own organization_id; intersect with the visible
-            # assignment set so a stale or cross-org case cannot leak through.
-            # POST /api/cases permits omitting assignment_id, and such a row
-            # has no assignment for the visibility join above, so it is fetched
-            # organization-wide here and then filtered like GET /api/cases.
-            # A case tied to a course the caller cannot see stays invisible.
-            scope = Case.assignment_id.in_([a.id for a in assignments])
-            org_id = current_user.get("organization_id") or current_user.get(
-                "tenant_id"
-            )
-            if org_id:
-                scope = scope | (
-                    (Case.assignment_id.is_(None)) & (Case.organization_id == org_id)
-                )
-            cases = db.query(Case).filter(scope).all()
-            # Then keep only cases the caller may open, as GET /api/cases does;
-            # otherwise colleagues' private cases were counted.
-            access = sharing.access_scope(db, current_user)
-            case_courses = sharing.assignment_course_map(db, cases)
-            cases = [
-                c
-                for c in cases
-                if sharing.case_in_scope(db, c, current_user, access, case_courses)
-            ]
-        else:
-            assignments, cases = [], []
+        assignments = (
+            db.query(Assignment)
+            .filter(Assignment.course_id.in_(list(course_by_id)))
+            .all()
+            if course_by_id
+            else []
+        )
+        # Candidates are the visible courses' cases plus the organization's own
+        # (as GET /api/cases lists them), then only those the caller may open.
+        # Returning zeros whenever no course was visible hid a professor's own
+        # unassigned cases, and a case shared without its course was dropped.
+        scope = Case.assignment_id.in_([a.id for a in assignments])
+        if org_id:
+            scope = scope | (Case.organization_id == org_id)
+        cases = db.query(Case).filter(scope).all()
+        # Keep only cases the caller may open, as GET /api/cases does;
+        # otherwise colleagues' private cases were counted.
+        access = sharing.access_scope(db, current_user)
+        case_courses = sharing.assignment_course_map(db, cases)
+        cases = [
+            c
+            for c in cases
+            if sharing.case_in_scope(db, c, current_user, access, case_courses)
+        ]
+        # A case shared on its own can sit under a course the caller cannot
+        # list; label it by that course, as the cases list does.
+        known = {a.id for a in assignments}
+        extra_ids = {c.assignment_id for c in cases if c.assignment_id} - known
+        if extra_ids:
+            extra = db.query(Assignment).filter(Assignment.id.in_(extra_ids)).all()
+            assignments.extend(extra)
+            missing_courses = {a.course_id for a in extra} - set(course_by_id)
+            if missing_courses:
+                for course in db.query(Course).filter(
+                    Course.id.in_(missing_courses)
+                ):
+                    course_by_id[course.id] = course
 
         case_ids = [str(c.id) for c in cases]
         links = (

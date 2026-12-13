@@ -118,3 +118,38 @@ class TestUnscoredSubmissionCard:
         assert "No AI patterns detected" not in card
         assert ">0%<" not in card
         assert "Not scored" in card
+
+
+class TestNothingScoredHeadline:
+    """When no file could be scored, the headline does not read as a clean 0%."""
+
+    def _all_short(self) -> dict:
+        job = _job(0.0)
+        job["ai_detection"].update(total_files=2, too_short_files=2)
+        job["ai_detection"]["submissions"] = [
+            {
+                "name": name,
+                "ai_probability": 0.0,
+                "confidence": 0.0,
+                "status": "Too short to assess",
+                "indicators": ["Too short to assess."],
+                "error": "too_short",
+            }
+            for name in ("ana.py", "ben.py")
+        ]
+        return job
+
+    def test_headline_says_not_scored(self) -> None:
+        html = build_ai_originality_report_html(self._all_short())
+        headline = html[: html.index("How to Read This Score")]
+        assert "AI-Generated Code Score: 0%" not in headline
+        assert "No AI patterns detected" not in headline
+        assert "Not scored" in headline
+        assert "THIS REPORT" not in html
+
+    def test_one_scored_file_keeps_its_score(self) -> None:
+        job = self._all_short()
+        job["ai_detection"]["highest_score"] = 0.0
+        job["ai_detection"]["submissions"][0].pop("error")
+        html = build_ai_originality_report_html(job)
+        assert "AI-Generated Code Score: 0%" in html

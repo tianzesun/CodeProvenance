@@ -33,14 +33,15 @@ from sqlalchemy.orm import Session
 
 from src.backend.config.database import get_db
 from src.backend.engines.scoring.review_policy import (
-    BAND_THRESHOLDS,
     HIGH_BAND_DISPOSITIONS,
     HIGH_STAKES_DISPOSITIONS,
     LOW_BAND_DISPOSITIONS,
+    MODE_TO_BAND_KEY,
     REVIEW_BAND_DISPOSITIONS,
     BandThresholdConfig,
     compute_band,
     compute_corroboration,
+    get_thresholds,
     validate_disposition,
 )
 from src.backend.infrastructure.db import BandThresholdService, PairReviewService
@@ -196,10 +197,15 @@ def _get_threshold_config(
     """
     mode = (assignment_mode or "").strip()
     normalised = mode.lower()
+    # Catalog ids (``intro_programming``) name a band key (``introductory``);
+    # looking them up directly made every one fall back to the default bands.
+    band_key = MODE_TO_BAND_KEY.get(normalised, normalised)
     if mode:
-        row = BandThresholdService.get_by_mode(db, mode)
-        if row is None and normalised != mode:
-            row = BandThresholdService.get_by_mode(db, normalised)
+        row = None
+        for key in dict.fromkeys((mode, normalised, band_key)):
+            row = BandThresholdService.get_by_mode(db, key)
+            if row is not None:
+                break
         if row:
             cfg = BandThresholdConfig(
                 review_min=float(row.review_min),
@@ -210,10 +216,7 @@ def _get_threshold_config(
                 engine_agree_min=float(row.engine_agree_min),
             )
             return cfg, "db"
-    cfg = BandThresholdConfig.from_dict(
-        BAND_THRESHOLDS.get(normalised, BAND_THRESHOLDS["default"])
-    )
-    return cfg, "default"
+    return get_thresholds(normalised), "default"
 
 
 def _serialise_review(

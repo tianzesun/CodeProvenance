@@ -26,6 +26,16 @@ def test_only_pairs_just_below_the_threshold_are_drawn() -> None:
     assert set(chosen.values()) == {1.0}
 
 
+def test_the_lower_edge_is_included_whatever_the_threshold() -> None:
+    """0.65 - 0.2 is 0.45000000000000007 in floating point, and stored scores are
+    rounded to three decimals, so a pair at exactly 0.450 was left out of the
+    window (and every other pair's inclusion probability was overstated)."""
+    for threshold, edge in ((0.65, 0.45), (0.8, 0.6), (0.55, 0.35)):
+        scores = {("a.py", "b.py"): edge, ("a.py", "c.py"): threshold - 0.01}
+        chosen = spot_checks("job-1", _results(scores), threshold=threshold)
+        assert set(chosen) == {("a.py", "b.py"), ("a.py", "c.py")}, threshold
+
+
 def test_the_draw_is_stable_and_ignores_result_order() -> None:
     """The results page and the export must pick the same pairs for a job."""
     results = _results(_many(40, 0.4))

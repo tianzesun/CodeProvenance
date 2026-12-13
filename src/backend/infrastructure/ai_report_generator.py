@@ -178,6 +178,20 @@ _BAND_LABELS_IN_ORDER = [
 ]
 
 
+#: Headline for a report in which no file could be scored.
+_NOT_SCORED_BAND: dict[str, Any] = {
+    "label": "Not scored",
+    "color": "#64748b",
+    "bg": "#f8fafc",
+    "range": "\u2014",
+    "description": (
+        "No file in this report could be scored: each was too short to assess "
+        "or could not be analysed. See the files below."
+    ),
+    "display": "\u2014",
+}
+
+
 def _score_band(score: float) -> dict[str, Any]:
     """Return the Turnitin-style interpretation band for a 0-1 AI score.
 
@@ -519,6 +533,12 @@ def build_ai_originality_report_html(job: dict[str, Any]) -> str:
 
     band = _score_band(highest)
     avg_band = _score_band(average)
+    entries = [e for e in submissions if isinstance(e, dict)]
+    if entries and all(e.get("error") for e in entries):
+        # No file was scored (too short, or the analysis failed): the 0.0 is a
+        # placeholder, and banding it printed "0% - No AI patterns detected"
+        # above cards that each say "Not scored".
+        band = avg_band = _NOT_SCORED_BAND
     risk_color = band["color"]
     risk_bg = band["bg"]
 
