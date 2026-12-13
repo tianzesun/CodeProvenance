@@ -414,16 +414,18 @@ def test_analytics_endpoint_counts_assignmentless_cases() -> None:
     ``GET /api/cases`` lists those rows organization-wide; the overview
     previously filtered with ``Case.assignment_id.in_(...)``, which SQL
     three-valued logic never matches for NULL — so the dashboard silently
-    undercounted against My Cases. The extra branch must stay NULL-only:
-    widening it to every org case would re-open the professor course scope.
+    undercounted against My Cases. Organization cases are only candidates:
+    each one must pass the same ``case_in_scope`` check as ``GET /api/cases``,
+    or a colleague's private case would be counted (behaviour covered in
+    ``test_sharing_access.py``).
     """
     import inspect
 
     from src.backend.api.server import get_analytics_overview
 
     source = inspect.getsource(get_analytics_overview)
-    assert "Case.assignment_id.is_(None)" in source
     assert "Case.organization_id ==" in source
+    assert "sharing.case_in_scope" in source
     # "Unassigned" is a bucket for orphaned cases, not a course offering.
     assert 'label != "Unassigned"' in source
 

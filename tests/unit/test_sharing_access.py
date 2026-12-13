@@ -328,3 +328,51 @@ def test_analytics_overview_counts_only_cases_the_caller_can_see(
         with SessionLocal() as db:
             db.query(Case).filter(Case.id == private_case).delete()
             db.commit()
+
+
+def test_analytics_overview_counts_own_cases_without_any_course(
+    world, monkeypatch
+) -> None:
+    """A professor with no course still sees their own case in the totals.
+
+    ``/api/cases`` lists it; the overview used to return zeros whenever the
+    caller had no visible course.
+    """
+    own_case = str(uuid.uuid4())
+    with SessionLocal() as db:
+        db.add(
+            Case(
+                id=own_case,
+                organization_id=world["org"],
+                title="Own unassigned",
+                assignment_id=None,
+                created_by_id=world["colleague"],
+                priority="HIGH",
+            )
+        )
+        db.commit()
+    try:
+        colleague = _client_as(world, "colleague", monkeypatch)
+        listed = [c["id"] for c in colleague.get("/api/cases").json()]
+        assert listed == [own_case]
+
+        summary = colleague.get("/api/analytics/overview").json()["summary"]
+        assert summary["total_cases"] == 1
+        assert summary["high_priority"] == 1
+    finally:
+        with SessionLocal() as db:
+            db.query(Case).filter(Case.id == own_case).delete()
+            db.commit()
+
+
+def test_analytics_overview_counts_a_case_shared_without_its_course(
+    world, monkeypatch
+) -> None:
+    """A case shared directly is counted, under its course, like ``/api/cases``."""
+    _share(world, "case", user_ids=["colleague"])
+    colleague = _client_as(world, "colleague", monkeypatch)
+    assert [c["id"] for c in colleague.get("/api/cases").json()] == [world["case"]]
+
+    seen = colleague.get("/api/analytics/overview").json()
+    assert seen["summary"]["total_cases"] == 1
+    assert [row["course"] for row in seen["cases_by_course"]] == ["Sharing test"]
