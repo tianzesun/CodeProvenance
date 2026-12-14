@@ -22,8 +22,8 @@ shows which of them raised that pair's score, adds an **8-signal AI detector**, 
 flags into cases with a per-student evidence dossier and viva questions.
 
 On ConPlag (911 human-annotated contest pairs), with each contest problem scored by a
-model that never saw it, it reaches AUC 0.921 (95% interval 0.890–0.954; JPlag 0.821 and
-Dolos 0.838 on the same pairs). 78.5% of copies reach its review band, and 1.5% of innocent
+model that never saw it, it reaches AUC 0.931 (95% interval 0.903–0.961; JPlag 0.821 and
+Dolos 0.838 on the same pairs). 79.7% of copies reach its review band, and 1.4% of innocent
 pairs reach its high band. About one copy in five still scores below review.
 Measurements and caveats: `docs/BENCHMARK_WORK.md`.
 
@@ -70,7 +70,7 @@ Every weight was fitted at or above zero, so no signal can lower a score:
 
 | Signal | Method | Role in the score |
 |--------|--------|-------------------|
-| **Matching functions** (function alignment) | Each function in the smaller file aligned with its closest function in the other, statement by statement, names, values and comments ignored | Strongest: the same functions, even when moved into a different program around them |
+| **Matching functions** (function alignment) | Each function in the smaller file aligned with its closest function in the other, statement by statement, names, values and comments ignored; functions the program never calls left out | Strongest: the same functions, even when moved into a different program around them |
 | **Shared program structure** (structural containment) | Syntax-tree k-grams with names, values and comments ignored; share of the smaller file found in the other | Strong: the same program shape, even after renaming or inside a template |
 | **Matched-line coverage** | Share of lines inside matched blocks | Raises the score |
 | **Token n-gram match** | Consecutive token runs | Raises the score |
@@ -458,8 +458,8 @@ See `docs/LOAD_TESTING.md`.
 In the November ConPlag audit, copies scoring at or above 0.75 were near-verbatim, while
 copies rewritten inside a student's own scaffolding looked like independent work to every
 signal (and to JPlag and Dolos). Function alignment (December) targets those copies: it lifted
-the share of ConPlag copies reaching review from 63.7% to 78.5%. See `docs/BENCHMARK_WORK.md`
-§ ConPlag and § 1.4.
+the share of ConPlag copies reaching review from 63.7% to 79.7%. See `docs/BENCHMARK_WORK.md`
+§ ConPlag, § 1.4 and § 1.5.
 
 ### Risk Bands
 

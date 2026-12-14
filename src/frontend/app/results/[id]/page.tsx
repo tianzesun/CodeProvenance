@@ -308,7 +308,7 @@ const ENGINE_META = {
   },
   function_alignment: {
     name: 'Matching functions',
-    what: 'How closely each function in the smaller file matches its closest function in the other, statement by statement, ignoring names, values and comments.',
+    what: 'How closely each function in the smaller file matches its closest function in the other, statement by statement, ignoring names, values, comments and functions the program never calls.',
     why: 'The same functions appear in both files, even where they were moved into a different program around them.',
   },
 };
