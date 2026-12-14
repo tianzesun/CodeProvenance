@@ -1,0 +1,498 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-10T16:30:37+00:00",
+  "title": "Design System: IntegrityDesk",
+  "extensions": {
+    "colorMeta": {
+      "ledger-blue": {
+        "role": "primary",
+        "displayName": "Ledger Blue",
+        "tonalRamp": [
+          "#172554",
+          "#1e3a8a",
+          "#1d4ed8",
+          "#2563eb",
+          "#3b82f6",
+          "#60a5fa",
+          "#93c5fd",
+          "#dbeafe"
+        ],
+        "dark": "#60a5fa"
+      },
+      "ledger-indigo": {
+        "role": "primary",
+        "displayName": "Ledger Indigo",
+        "tonalRamp": [
+          "#1e1b4b",
+          "#312e81",
+          "#4338ca",
+          "#4f46e5",
+          "#6366f1",
+          "#818cf8",
+          "#a5b4fc",
+          "#e0e7ff"
+        ],
+        "dark": "#818cf8"
+      },
+      "ledger-cyan": {
+        "role": "secondary",
+        "displayName": "Ledger Cyan",
+        "tonalRamp": [
+          "#083344",
+          "#164e63",
+          "#0e7490",
+          "#0891b2",
+          "#06b6d4",
+          "#22d3ee",
+          "#67e8f9",
+          "#cffafe"
+        ],
+        "dark": "#67e8f9"
+      },
+      "canvas": {
+        "role": "neutral",
+        "displayName": "Canvas",
+        "tonalRamp": [
+          "#020617",
+          "#0f172a",
+          "#1e293b",
+          "#334155",
+          "#475569",
+          "#64748b",
+          "#cbd5e1",
+          "#f1f5f9"
+        ],
+        "dark": "#0b1120"
+      },
+      "ink": {
+        "role": "neutral",
+        "displayName": "Ink",
+        "tonalRamp": [
+          "#020617",
+          "#0f172a",
+          "#1e293b",
+          "#334155",
+          "#475569",
+          "#64748b",
+          "#cbd5e1",
+          "#f1f5f9"
+        ],
+        "dark": "#ebf2fb"
+      },
+      "slate-secondary": {
+        "role": "neutral",
+        "displayName": "Slate Secondary",
+        "tonalRamp": [
+          "#020617",
+          "#0f172a",
+          "#1e293b",
+          "#334155",
+          "#475569",
+          "#64748b",
+          "#cbd5e1",
+          "#f1f5f9"
+        ],
+        "dark": "#c9d5e6"
+      },
+      "slate-muted": {
+        "role": "neutral",
+        "displayName": "Slate Muted",
+        "tonalRamp": [
+          "#020617",
+          "#0f172a",
+          "#1e293b",
+          "#334155",
+          "#475569",
+          "#64748b",
+          "#cbd5e1",
+          "#f1f5f9"
+        ],
+        "dark": "#8ca0ba"
+      },
+      "surface": {
+        "role": "neutral",
+        "displayName": "Surface",
+        "tonalRamp": [
+          "#020617",
+          "#0f172a",
+          "#1e293b",
+          "#334155",
+          "#475569",
+          "#64748b",
+          "#cbd5e1",
+          "#f1f5f9"
+        ],
+        "dark": "rgba(12, 19, 33, 0.82)"
+      },
+      "surface-strong": {
+        "role": "neutral",
+        "displayName": "Surface Strong",
+        "tonalRamp": [
+          "#020617",
+          "#0f172a",
+          "#1e293b",
+          "#334155",
+          "#475569",
+          "#64748b",
+          "#cbd5e1",
+          "#f1f5f9"
+        ],
+        "dark": "rgba(12, 19, 33, 0.9)"
+      },
+      "surface-muted": {
+        "role": "neutral",
+        "displayName": "Surface Muted",
+        "tonalRamp": [
+          "#020617",
+          "#0f172a",
+          "#1e293b",
+          "#334155",
+          "#475569",
+          "#64748b",
+          "#cbd5e1",
+          "#f1f5f9"
+        ],
+        "dark": "rgba(21, 32, 50, 0.82)"
+      },
+      "hairline": {
+        "role": "neutral",
+        "displayName": "Hairline",
+        "tonalRamp": [
+          "#020617",
+          "#0f172a",
+          "#1e293b",
+          "#334155",
+          "#475569",
+          "#64748b",
+          "#cbd5e1",
+          "#f1f5f9"
+        ],
+        "dark": "rgba(148, 163, 184, 0.12)"
+      },
+      "hairline-strong": {
+        "role": "neutral",
+        "displayName": "Hairline Strong",
+        "tonalRamp": [
+          "#020617",
+          "#0f172a",
+          "#1e293b",
+          "#334155",
+          "#475569",
+          "#64748b",
+          "#cbd5e1",
+          "#f1f5f9"
+        ],
+        "dark": "rgba(148, 163, 184, 0.18)"
+      },
+      "risk-high": {
+        "role": "tertiary",
+        "displayName": "Risk High",
+        "tonalRamp": [
+          "#450a0a",
+          "#7f1d1d",
+          "#b91c1c",
+          "#dc2626",
+          "#ef4444",
+          "#f87171",
+          "#fca5a5",
+          "#fee2e2"
+        ]
+      },
+      "risk-high-text": {
+        "role": "tertiary",
+        "displayName": "Risk High Text",
+        "tonalRamp": [
+          "#450a0a",
+          "#7f1d1d",
+          "#b91c1c",
+          "#dc2626",
+          "#ef4444",
+          "#f87171",
+          "#fca5a5",
+          "#fee2e2"
+        ],
+        "dark": "#fca5a5"
+      },
+      "risk-medium": {
+        "role": "tertiary",
+        "displayName": "Risk Medium",
+        "tonalRamp": [
+          "#451a03",
+          "#78350f",
+          "#b45309",
+          "#d97706",
+          "#f59e0b",
+          "#fbbf24",
+          "#fcd34d",
+          "#fef3c7"
+        ]
+      },
+      "risk-medium-text": {
+        "role": "tertiary",
+        "displayName": "Risk Medium Text",
+        "tonalRamp": [
+          "#451a03",
+          "#78350f",
+          "#b45309",
+          "#d97706",
+          "#f59e0b",
+          "#fbbf24",
+          "#fcd34d",
+          "#fef3c7"
+        ],
+        "dark": "#fcd34d"
+      },
+      "risk-clear": {
+        "role": "tertiary",
+        "displayName": "Risk Clear",
+        "tonalRamp": [
+          "#022c22",
+          "#064e3b",
+          "#047857",
+          "#059669",
+          "#10b981",
+          "#34d399",
+          "#6ee7b7",
+          "#d1fae5"
+        ]
+      },
+      "risk-clear-text": {
+        "role": "tertiary",
+        "displayName": "Risk Clear Text",
+        "tonalRamp": [
+          "#022c22",
+          "#064e3b",
+          "#047857",
+          "#059669",
+          "#10b981",
+          "#34d399",
+          "#6ee7b7",
+          "#d1fae5"
+        ],
+        "dark": "#6ee7b7"
+      }
+    },
+    "typographyMeta": {
+      "display": {
+        "displayName": "Display",
+        "purpose": "Wordmark and rare display moments (.font-display)."
+      },
+      "headline": {
+        "displayName": "Headline",
+        "purpose": "Page titles."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Card and section headings."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Copy, table cells, buttons, fields."
+      },
+      "label": {
+        "displayName": "Label",
+        "purpose": "Uppercase tracked table headers, eyebrows, badges."
+      },
+      "code": {
+        "displayName": "Code",
+        "purpose": "Side-by-side code and matched regions."
+      }
+    },
+    "shadows": [
+      {
+        "name": "shadow-soft",
+        "value": "0 18px 50px rgba(15, 23, 42, 0.08)",
+        "dark": "0 22px 60px rgba(2, 6, 23, 0.3)",
+        "purpose": "Standard cards and glass panels."
+      },
+      {
+        "name": "shadow-elevated",
+        "value": "0 28px 80px rgba(15, 23, 42, 0.1)",
+        "dark": "0 34px 90px rgba(2, 6, 23, 0.4)",
+        "purpose": "Strong cards, dialogs, overlays."
+      },
+      {
+        "name": "primary-glow",
+        "value": "0 16px 38px rgba(37, 99, 235, 0.18)",
+        "purpose": "Under the primary button only."
+      },
+      {
+        "name": "focus-halo",
+        "value": "0 0 0 4px rgba(37, 99, 235, 0.08)",
+        "purpose": "Input focus (3px on compact fields)."
+      },
+      {
+        "name": "glass-blur",
+        "value": "backdrop-filter: blur(16px–22px)",
+        "purpose": "Outermost translucent panels only."
+      }
+    ],
+    "motion": [
+      {
+        "name": "ease-standard",
+        "value": "cubic-bezier(0.4, 0, 0.2, 1)",
+        "purpose": "Default easing (Tailwind 'fast'/'normal')."
+      },
+      {
+        "name": "duration-fast",
+        "value": "150ms",
+        "purpose": "Hover, focus, row tint."
+      },
+      {
+        "name": "duration-normal",
+        "value": "300ms",
+        "purpose": "Panel and tab transitions."
+      },
+      {
+        "name": "fade-in",
+        "value": "opacity 0→1, translateY 8px→0",
+        "purpose": "Content entrance; disabled under prefers-reduced-motion."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "sm",
+        "value": "640px"
+      },
+      {
+        "name": "lg",
+        "value": "1024px"
+      },
+      {
+        "name": "container-max",
+        "value": "1600px"
+      },
+      {
+        "name": "sidebar",
+        "value": "288px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "The one 'act here' action per view; blue → indigo gradient with a soft glow.",
+      "html": "<button class=\"ds-btn-primary\">Run analysis</button>",
+      "css": ":host{--accent-blue:#2563eb;--accent-indigo:#4f46e5;--surface:rgba(255,255,255,.86);--surface-strong:rgba(255,255,255,.94);--surface-muted:rgba(241,245,249,.9);--border:rgba(15,23,42,.08);--text-primary:#0f172a;--text-secondary:#475569;--text-muted:#64748b;--shadow-soft:0 18px 50px rgba(15,23,42,.08);font-family:Manrope,sans-serif}.ds-btn-primary{display:inline-flex;align-items:center;gap:8px;background:linear-gradient(135deg,#2563eb,#4f46e5);color:#fff;border:0;border-radius:16px;padding:12px 20px;font:600 0.875rem/1.43 Manrope,sans-serif;box-shadow:0 16px 38px rgba(37,99,235,.18);cursor:pointer;transition:filter 150ms ease}.ds-btn-primary:hover{filter:brightness(1.03)}.ds-btn-primary:focus-visible{outline:2px solid #2563eb;outline-offset:3px}"
+    },
+    {
+      "name": "Secondary Button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Supporting actions beside the primary.",
+      "html": "<button class=\"ds-btn-secondary\">Export CSV</button>",
+      "css": ":host{--accent-blue:#2563eb;--accent-indigo:#4f46e5;--surface:rgba(255,255,255,.86);--surface-strong:rgba(255,255,255,.94);--surface-muted:rgba(241,245,249,.9);--border:rgba(15,23,42,.08);--text-primary:#0f172a;--text-secondary:#475569;--text-muted:#64748b;--shadow-soft:0 18px 50px rgba(15,23,42,.08);font-family:Manrope,sans-serif}.ds-btn-secondary{display:inline-flex;align-items:center;gap:8px;background:rgba(241,245,249,.9);color:#475569;border:1px solid rgba(15,23,42,.08);border-radius:16px;padding:12px 20px;font:600 0.875rem/1.43 Manrope,sans-serif;cursor:pointer;transition:background-color 150ms ease,color 150ms ease}.ds-btn-secondary:hover{background:#fff;color:#0f172a}.ds-btn-secondary:focus-visible{outline:2px solid #2563eb;outline-offset:3px}"
+    },
+    {
+      "name": "Icon Button",
+      "kind": "button",
+      "refersTo": "button-icon",
+      "description": "32px square tool button in toolbars and card headers.",
+      "html": "<button class=\"ds-btn-icon\" aria-label=\"Download\"><svg width=\"16\" height=\"16\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"><path d=\"M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4\"/><polyline points=\"7 10 12 15 17 10\"/><line x1=\"12\" y1=\"15\" x2=\"12\" y2=\"3\"/></svg></button>",
+      "css": ":host{--accent-blue:#2563eb;--accent-indigo:#4f46e5;--surface:rgba(255,255,255,.86);--surface-strong:rgba(255,255,255,.94);--surface-muted:rgba(241,245,249,.9);--border:rgba(15,23,42,.08);--text-primary:#0f172a;--text-secondary:#475569;--text-muted:#64748b;--shadow-soft:0 18px 50px rgba(15,23,42,.08);font-family:Manrope,sans-serif}.ds-btn-icon{display:inline-flex;width:32px;height:32px;align-items:center;justify-content:center;border-radius:10px;border:1px solid rgba(15,23,42,.08);background:rgba(255,255,255,.94);color:#475569;cursor:pointer;transition:background-color 150ms ease,color 150ms ease}.ds-btn-icon:hover{background:rgba(241,245,249,.9);color:#0f172a}.ds-btn-icon:focus-visible{outline:2px solid #2563eb;outline-offset:2px}"
+    },
+    {
+      "name": "Text Field",
+      "kind": "input",
+      "refersTo": "input-field",
+      "description": "44px field with a soft blue focus halo.",
+      "html": "<input class=\"ds-input\" placeholder=\"Search students or files\" />",
+      "css": ":host{--accent-blue:#2563eb;--accent-indigo:#4f46e5;--surface:rgba(255,255,255,.86);--surface-strong:rgba(255,255,255,.94);--surface-muted:rgba(241,245,249,.9);--border:rgba(15,23,42,.08);--text-primary:#0f172a;--text-secondary:#475569;--text-muted:#64748b;--shadow-soft:0 18px 50px rgba(15,23,42,.08);font-family:Manrope,sans-serif}.ds-input{height:44px;width:280px;border-radius:12px;border:1px solid rgba(15,23,42,.08);background:rgba(255,255,255,.94);padding:0 12px;font:400 0.875rem Manrope,sans-serif;color:#0f172a;transition:border-color 150ms ease,box-shadow 150ms ease}.ds-input::placeholder{color:#64748b}.ds-input:focus{outline:none;border-color:rgba(37,99,235,.4);box-shadow:0 0 0 4px rgba(37,99,235,.08)}"
+    },
+    {
+      "name": "Risk Badges",
+      "kind": "chip",
+      "refersTo": "badge-high",
+      "description": "Risk is always a word plus a colour, never colour alone.",
+      "html": "<span class=\"ds-badge ds-badge-high\">High · 0.82</span> <span class=\"ds-badge ds-badge-medium\">Review · 0.51</span> <span class=\"ds-badge ds-badge-clear\">Clear</span>",
+      "css": ":host{--accent-blue:#2563eb;--accent-indigo:#4f46e5;--surface:rgba(255,255,255,.86);--surface-strong:rgba(255,255,255,.94);--surface-muted:rgba(241,245,249,.9);--border:rgba(15,23,42,.08);--text-primary:#0f172a;--text-secondary:#475569;--text-muted:#64748b;--shadow-soft:0 18px 50px rgba(15,23,42,.08);font-family:Manrope,sans-serif}.ds-badge{display:inline-flex;align-items:center;border-radius:9999px;padding:4px 10px;font:700 0.6875rem/1.4 Manrope,sans-serif;letter-spacing:.08em;text-transform:uppercase}.ds-badge-high{background:rgba(239,68,68,.1);border:1px solid rgba(239,68,68,.2);color:#b91c1c}.ds-badge-medium{background:rgba(245,158,11,.12);border:1px solid rgba(245,158,11,.22);color:#b45309}.ds-badge-clear{background:rgba(16,185,129,.1);border:1px solid rgba(16,185,129,.2);color:#047857}"
+    },
+    {
+      "name": "Info Pill",
+      "kind": "chip",
+      "refersTo": "pill",
+      "description": "Informational tag in Ledger Blue; never a risk signal.",
+      "html": "<span class=\"ds-pill\">Python · 42 files</span>",
+      "css": ":host{--accent-blue:#2563eb;--accent-indigo:#4f46e5;--surface:rgba(255,255,255,.86);--surface-strong:rgba(255,255,255,.94);--surface-muted:rgba(241,245,249,.9);--border:rgba(15,23,42,.08);--text-primary:#0f172a;--text-secondary:#475569;--text-muted:#64748b;--shadow-soft:0 18px 50px rgba(15,23,42,.08);font-family:Manrope,sans-serif}.ds-pill{display:inline-flex;border-radius:9999px;padding:4px 10px;background:rgba(37,99,235,.08);border:1px solid rgba(37,99,235,.12);color:#2563eb;font:600 0.75rem Manrope,sans-serif}"
+    },
+    {
+      "name": "Glass Card",
+      "kind": "card",
+      "refersTo": "card",
+      "description": "Standard translucent panel; nested blocks inside go flat.",
+      "html": "<div class=\"ds-card\"><div class=\"ds-card-label\">Review workload</div><div class=\"ds-card-title\">12 pairs need review</div><div class=\"ds-card-nested\">3 held: starter code excluded</div></div>",
+      "css": ":host{--accent-blue:#2563eb;--accent-indigo:#4f46e5;--surface:rgba(255,255,255,.86);--surface-strong:rgba(255,255,255,.94);--surface-muted:rgba(241,245,249,.9);--border:rgba(15,23,42,.08);--text-primary:#0f172a;--text-secondary:#475569;--text-muted:#64748b;--shadow-soft:0 18px 50px rgba(15,23,42,.08);font-family:Manrope,sans-serif}.ds-card{width:320px;background:rgba(255,255,255,.86);border:1px solid rgba(15,23,42,.08);border-radius:16px;padding:20px;box-shadow:0 18px 50px rgba(15,23,42,.08);backdrop-filter:blur(16px);font-family:Manrope,sans-serif}.ds-card-label{font-size:.6875rem;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#64748b}.ds-card-title{margin-top:6px;font-size:1.125rem;font-weight:600;color:#0f172a}.ds-card-nested{margin-top:12px;background:rgba(241,245,249,.9);border:1px solid rgba(15,23,42,.08);border-radius:12px;padding:12px 16px;font-size:.875rem;color:#475569}"
+    },
+    {
+      "name": "Sidebar Navigation",
+      "kind": "nav",
+      "description": "Brand tile, tracked group labels, Ledger Blue tint on the active link.",
+      "html": "<nav class=\"ds-nav\"><div class=\"ds-nav-brand\"><span class=\"ds-nav-tile\">ID</span><span class=\"ds-nav-word\">IntegrityDesk</span></div><div class=\"ds-nav-group\">Review</div><a class=\"ds-nav-link ds-nav-active\" href=\"#\">Results</a><a class=\"ds-nav-link\" href=\"#\">Cases</a><a class=\"ds-nav-link\" href=\"#\">Reports</a></nav>",
+      "css": ":host{--accent-blue:#2563eb;--accent-indigo:#4f46e5;--surface:rgba(255,255,255,.86);--surface-strong:rgba(255,255,255,.94);--surface-muted:rgba(241,245,249,.9);--border:rgba(15,23,42,.08);--text-primary:#0f172a;--text-secondary:#475569;--text-muted:#64748b;--shadow-soft:0 18px 50px rgba(15,23,42,.08);font-family:Manrope,sans-serif}.ds-nav{width:240px;padding:16px;font-family:Manrope,sans-serif;background:rgba(255,255,255,.86);border:1px solid rgba(15,23,42,.08);border-radius:16px}.ds-nav-brand{display:flex;align-items:center;gap:12px;margin-bottom:16px}.ds-nav-tile{display:flex;width:48px;height:48px;align-items:center;justify-content:center;border-radius:16px;background:linear-gradient(135deg,#2563eb,#4f46e5);color:#fff;font-weight:600}.ds-nav-word{font:600 1.125rem 'Space Grotesk',sans-serif;color:#0f172a}.ds-nav-group{font-size:10px;font-weight:700;letter-spacing:.18em;text-transform:uppercase;color:#64748b;margin:8px 0}.ds-nav-link{display:block;padding:10px 12px;border:1px solid transparent;border-radius:12px;font-size:.875rem;font-weight:600;color:#475569;text-decoration:none;transition:background-color 150ms ease}.ds-nav-link:hover{background:rgba(241,245,249,.9);color:#0f172a}.ds-nav-link:focus-visible{outline:2px solid #2563eb;outline-offset:2px}.ds-nav-active{background:rgba(37,99,235,.08);border-color:rgba(37,99,235,.2);color:#0f172a}"
+    },
+    {
+      "name": "Review Table",
+      "kind": "custom",
+      "refersTo": "table-header",
+      "description": "Signature surface: risk-ordered pairs with badge, score and reason.",
+      "html": "<table class=\"ds-table\"><thead><tr><th>Pair</th><th>Band</th><th>Why</th></tr></thead><tbody><tr><td>s104 · s219</td><td><span class=\"ds-tb ds-tb-high\">High · 0.82</span></td><td>Winnowing matches in 3 functions</td></tr><tr><td>s033 · s178</td><td><span class=\"ds-tb ds-tb-med\">Review · 0.51</span></td><td>Shared structure; starter code excluded</td></tr></tbody></table>",
+      "css": ":host{--accent-blue:#2563eb;--accent-indigo:#4f46e5;--surface:rgba(255,255,255,.86);--surface-strong:rgba(255,255,255,.94);--surface-muted:rgba(241,245,249,.9);--border:rgba(15,23,42,.08);--text-primary:#0f172a;--text-secondary:#475569;--text-muted:#64748b;--shadow-soft:0 18px 50px rgba(15,23,42,.08);font-family:Manrope,sans-serif}.ds-table{border-collapse:collapse;width:520px;font:400 .875rem Manrope,sans-serif;color:#0f172a;background:rgba(255,255,255,.86);border:1px solid rgba(15,23,42,.08);border-radius:16px;overflow:hidden}.ds-table th{background:rgba(241,245,249,.9);color:#475569;font-size:.6875rem;font-weight:700;letter-spacing:.08em;text-transform:uppercase;text-align:left;padding:12px 16px}.ds-table td{padding:12px 16px;border-top:1px solid rgba(15,23,42,.08)}.ds-table tbody tr{transition:background-color 150ms ease}.ds-table tbody tr:hover{background:rgba(241,245,249,.9)}.ds-tb{border-radius:9999px;padding:3px 9px;font-size:.6875rem;font-weight:700;letter-spacing:.08em;text-transform:uppercase}.ds-tb-high{background:rgba(239,68,68,.1);color:#b91c1c}.ds-tb-med{background:rgba(245,158,11,.12);color:#b45309}"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Evidence Desk",
+    "overview": "**Creative North Star: \"The Evidence Desk\"**\n\nIntegrityDesk is a calm, orderly desk where evidence is laid out to inspect. The chrome stays quiet: a cool slate canvas, soft translucent panels and a single blue-to-indigo accent for the next action. The weight sits with the evidence itself: the risk colour of a band, the matching code and the stated reasons behind a score. An instructor should be able to scan a class's pairs between lectures. A committee member should be able to read the same finding later without the screen raising its voice.\n\nPanels are generously rounded and roomy, so a busy instructor who is not a forensic specialist finds the product approachable. Density rises only where the work needs it: pair tables, code comparison and signal breakdowns. The product ships in light and dark themes. The theme follows an in-app toggle (`data-theme` on the root), not the OS preference.",
+    "keyCharacteristics": [
+      "Cool slate canvas with translucent, softly blurred panels.",
+      "One accent family (Ledger Blue → Indigo) for actions, links and focus.",
+      "Red, amber and emerald are reserved for risk and status meaning.",
+      "Generous rounding (12–16px for controls, up to 30px for hero panels).",
+      "Small, uppercase, widely tracked labels give structure without extra headings.",
+      "Light and dark themes share one token set, remapped under `[data-theme='dark']`."
+    ],
+    "rules": [
+      {
+        "name": "The One Accent Rule",
+        "body": "Ledger Blue → Indigo is the only accent that means \"act here\". Cyan supports data, and no further accent hues are introduced.",
+        "section": "colors"
+      },
+      {
+        "name": "The Risk Is Semantic Rule",
+        "body": "Red, amber and emerald only mean risk or status. They never decorate, brand or highlight a feature.",
+        "section": "colors"
+      },
+      {
+        "name": "The Label-With-Colour Rule",
+        "body": "Severity is never conveyed by colour alone. Every risk colour is paired with a band name, a score or an icon, so it holds up for WCAG 2.1 AA and on greyscale print.",
+        "section": "colors"
+      },
+      {
+        "name": "The Small-Label Rule",
+        "body": "Structure comes from small, uppercase, widely tracked labels rather than extra heading levels. Headings stop at roughly 1.25rem, and the app has no marketing-size type.",
+        "section": "typography"
+      },
+      {
+        "name": "The Nested-Goes-Flat Rule",
+        "body": "Only the outermost panel carries blur and shadow. Anything nested inside it uses the muted surface with a hairline border and no shadow.",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "**Do** use the theme variables (`var(--surface)`, `var(--text-primary)`, `var(--border)`) or the `.theme-*` classes, so light and dark stay in step.",
+      "**Do** keep Ledger Blue → Indigo for the primary action and focus only, with one primary button per view.",
+      "**Do** pair every risk colour with a band word, score or icon.",
+      "**Do** use 16px rounding for buttons and cards, and fully round shapes for badges.",
+      "**Do** flatten nested panels to the muted surface with no shadow.",
+      "**Do** keep body and table text at 0.875rem, and code at 0.75rem monospace."
+    ],
+    "donts": [
+      "**Don't** use raw Tailwind `bg-white`, `text-slate-900` or `bg-blue-600` in new code. A large dark-mode override block in `globals.css` exists only to patch those.",
+      "**Don't** reach for the unused `brand-*` palette in `tailwind.config.ts`. Ledger Blue (`--accent-blue`) is the live accent.",
+      "**Don't** use red, amber or emerald for decoration or feature highlights.",
+      "**Don't** stack glass panels inside glass panels.",
+      "**Don't** add headings larger than about 1.25rem inside the app."
+    ]
+  }
+}
