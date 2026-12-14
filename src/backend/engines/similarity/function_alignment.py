@@ -10,20 +10,26 @@ just as often. This signal compares *functions* instead:
 2. Each function becomes a token sequence. Identifiers and literal values are replaced by
    placeholders (small integers are kept); keywords, operators and type names are kept.
    Comments are dropped.
-3. Every function on the smaller side is aligned with its best match on the other side
+3. Functions the program never calls are left out: only code reachable from an entry point
+   (``main``, or top-level script code) or callable from outside the file (public, exported,
+   annotated) is compared. Unused template libraries and padding then stop diluting the
+   copied core. A file with no entry point keeps every function.
+4. Every function on the smaller side is aligned with its best match on the other side
    (``difflib.SequenceMatcher`` ratio, which respects token order). The score is the mean of
    those best ratios, weighted by function length.
 
 Class-shared and starter code is masked (its tokens dropped) rather than deleted before
 parsing: deleting a shared ``public static void main(...) {`` line dissolves the function it
 opened, which cost ConPlag 0.07 AUC. Measured offline on labelled pairs with shared code
-masked as production does: ConPlag AUC 0.940 against 0.875 for structural containment. It is a learned-fusion input and only
-changes a score once an artifact trained with it ships.
+masked as production does: ConPlag AUC 0.950 (0.940 before unreachable functions were left
+out) against 0.875 for structural containment. It is a learned-fusion input: changing how it
+is computed needs a retrained artifact shipped with the change.
 """
 
 from __future__ import annotations
 
 from collections.abc import Sequence
+from dataclasses import dataclass, field
 from difflib import SequenceMatcher
 from functools import lru_cache
 
@@ -81,6 +87,12 @@ _OTHER_LITERAL_TYPES = frozenset(
 )
 _COMMENT_TYPES = frozenset({"comment", "line_comment", "block_comment", "doc_comment"})
 
+#: Leaf types whose text names something a function body can refer to.
+_NAME_TYPES = _IDENTIFIER_TYPES | {"type_identifier"}
+
+#: Functions that start a program.
+_ENTRY_NAMES = frozenset({"main", "Main"})
+
 _IDENTIFIER = "ID"
 _LITERAL = "LIT"
 
@@ -104,45 +116,166 @@ def _leaf_token(node_type: str, text: str) -> str:
     return node_type
 
 
-def function_tokens(
-    code: str, language: str, removed_lines: frozenset[int] = frozenset()
-) -> list[list[str]] | None:
-    """Normalised token sequence of each function, in source order.
+@dataclass
+class _Function:
+    """One function (or the code outside every function) as read from the tree."""
 
-    Code outside every function (and every nested function's own body) is not included.
-    Tokens on ``removed_lines`` (1-based; class-shared or starter code) are left out, but
-    the file is parsed whole, so removing a shared method header does not dissolve the
-    function around it. Returns None when no parser is available for ``language``.
+    name: str | None
+    start: int
+    exported: bool = False
+    tokens: list[str] = field(default_factory=list)
+    references: set[str] = field(default_factory=set)
+
+
+def _function_name(node: object) -> str | None:
+    """Declared name of a function node; C and C++ keep it inside nested declarators."""
+    name = node.child_by_field_name("name")  # type: ignore[attr-defined]
+    if name is None:
+        declarator = node.child_by_field_name("declarator")  # type: ignore[attr-defined]
+        while declarator is not None:
+            inner = declarator.child_by_field_name("declarator")
+            if inner is None:
+                break
+            declarator = inner
+        name = declarator
+    if name is None:
+        return None
+    return name.text.decode("utf-8", errors="replace").split("::")[-1]
+
+
+def _is_exported(node: object, name: str | None, language: str) -> bool:
+    """Whether code outside this file can call the function (a test harness, a framework).
+
+    Each language's own visibility rule: public or annotated in Java and C#, not ``static``
+    in C and C++, capitalised in Go, ``pub`` in Rust, exported or a class method in
+    JavaScript and TypeScript, and not ``_private`` (or a dunder, or decorated) in Python.
+    """
+    children = node.children  # type: ignore[attr-defined]
+    parent = node.parent  # type: ignore[attr-defined]
+    parent_type = parent.type if parent is not None else ""
+    if language in {"java", "csharp"}:
+        for child in children:
+            if child.type in {"marker_annotation", "annotation", "attribute_list"}:
+                return True
+            if child.type == "modifier" and child.text == b"public":
+                return True
+            if child.type == "modifiers" and any(
+                m.type in {"public", "marker_annotation", "annotation"}
+                for m in child.children
+            ):
+                return True
+        return False
+    if language in {"c", "cpp"}:
+        return not any(
+            c.type == "storage_class_specifier" and c.text == b"static"
+            for c in children
+        )
+    if language == "go":
+        return bool(name) and name[0].isupper()  # type: ignore[index]
+    if language == "rust":
+        return any(c.type == "visibility_modifier" for c in children)
+    if language in {"javascript", "typescript"}:
+        return parent_type == "export_statement" or node.type == "method_definition"  # type: ignore[attr-defined]
+    if language == "python":
+        if parent_type == "decorated_definition":
+            return True
+        if not name:
+            return True
+        return not name.startswith("_") or (
+            name.startswith("__") and name.endswith("__")
+        )
+    return True
+
+
+def _read_functions(
+    code: str, language: str, removed_lines: frozenset[int]
+) -> tuple[list[_Function], _Function] | None:
+    """Every function in source order, and the code outside them; None without a parser.
+
+    Tokens on ``removed_lines`` are left out, but the names on them still count as
+    references, so masking a shared ``main`` does not make the functions it calls unreachable.
     """
     parser = _parser_for(language)
     if parser is None:
         return None
     tree = parser.parse(code.encode("utf-8", errors="replace"))
-    functions: list[tuple[int, list[str]]] = []
-    outside: list[str] = []
+    functions: list[_Function] = []
+    outside = _Function(name=None, start=-1)
     budget = MAX_FILE_TOKENS
-    # (node, the token list it writes into)
-    stack: list[tuple[object, list[str]]] = [(tree.root_node, outside)]
+    # (node, the function it belongs to)
+    stack: list[tuple[object, _Function]] = [(tree.root_node, outside)]
     while stack and budget > 0:
         node, sink = stack.pop()
         node_type = node.type  # type: ignore[attr-defined]
         if node_type in _COMMENT_TYPES:
             continue
         if node_type in _FUNCTION_TYPES:
-            own: list[str] = []
-            functions.append((node.start_byte, own))  # type: ignore[attr-defined]
-            sink = own
+            name = _function_name(node)
+            sink = _Function(
+                name=name,
+                start=node.start_byte,  # type: ignore[attr-defined]
+                exported=_is_exported(node, name, language),
+            )
+            functions.append(sink)
         children = node.children  # type: ignore[attr-defined]
         if not children:
+            text = node.text.decode("utf-8", errors="replace")  # type: ignore[attr-defined]
+            if node_type in _NAME_TYPES:
+                sink.references.add(text)
             line = node.start_point[0] + 1  # type: ignore[attr-defined]
             if line not in removed_lines:
-                text = node.text.decode("utf-8", errors="replace")  # type: ignore[attr-defined]
-                sink.append(_leaf_token(node_type, text))
+                sink.tokens.append(_leaf_token(node_type, text))
                 budget -= 1
             continue
         stack.extend((child, sink) for child in reversed(children))
-    functions.sort(key=lambda item: item[0])
-    return [tokens for _, tokens in functions] or ([outside] if outside else [])
+    functions.sort(key=lambda f: f.start)
+    return functions, outside
+
+
+def _reachable(functions: list[_Function], outside: _Function) -> list[_Function]:
+    """Functions reachable from an entry point or from outside the file.
+
+    The entry points are ``main`` and top-level code that names a function. Calls are
+    resolved by name, so an overloaded or shadowed name keeps every function with it.
+    Without an entry point (a library, a class an autograder drives) nothing is dropped.
+    """
+    by_name: dict[str | None, list[_Function]] = {}
+    for function in functions:
+        by_name.setdefault(function.name, []).append(function)
+    roots = [f for f in functions if f.name in _ENTRY_NAMES]
+    if any(name in by_name for name in outside.references):
+        roots.append(outside)
+    if not roots:
+        return functions
+    roots.extend(f for f in functions if f.exported)
+    seen: set[int] = set()
+    while roots:
+        function = roots.pop()
+        if id(function) in seen:
+            continue
+        seen.add(id(function))
+        for name in function.references:
+            roots.extend(g for g in by_name.get(name, ()) if id(g) not in seen)
+    return [f for f in functions if id(f) in seen]
+
+
+def function_tokens(
+    code: str, language: str, removed_lines: frozenset[int] = frozenset()
+) -> list[list[str]] | None:
+    """Normalised token sequence of each function the program can run, in source order.
+
+    Functions that nothing calls are left out (see ``_reachable``). Code outside every
+    function (and every nested function's own body) is not included. Tokens on
+    ``removed_lines`` (1-based; class-shared or starter code) are left out, but the file is
+    parsed whole, so removing a shared method header does not dissolve the function around
+    it. Returns None when no parser is available for ``language``.
+    """
+    read = _read_functions(code, language, removed_lines)
+    if read is None:
+        return None
+    functions, outside = read
+    kept = [f.tokens for f in _reachable(functions, outside)]
+    return kept or ([outside.tokens] if outside.tokens else [])
 
 
 @lru_cache(maxsize=2048)

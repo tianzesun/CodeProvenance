@@ -323,3 +323,104 @@ def test_starter_functions_masked_on_both_sides_do_not_count() -> None:
     masked = fa.function_alignment(a, b, "python", shared, shared)
     assert with_starter is not None and masked is not None
     assert masked < with_starter
+
+
+# An unused library pasted around the copy: nothing calls these methods.
+UNUSED_LIBRARY = """\
+    static long power(long base, long exp, long mod) {
+        long result = 1;
+        base %= mod;
+        while (exp > 0) {
+            if ((exp & 1) == 1) result = result * base % mod;
+            base = base * base % mod;
+            exp >>= 1;
+        }
+        return result;
+    }
+
+    static void sieve(boolean[] composite, int n) {
+        for (int i = 2; i <= n; i++) {
+            if (composite[i]) continue;
+            for (int j = 2 * i; j <= n; j += i) composite[j] = true;
+        }
+    }
+
+    static int find(int[] parent, int x) {
+        while (parent[x] != x) {
+            parent[x] = parent[parent[x]];
+            x = parent[x];
+        }
+        return x;
+    }
+"""
+
+
+def _with_unused_library(code: str) -> str:
+    head, _, tail = code.rpartition("    public static void main")
+    return head + UNUSED_LIBRARY + "\n    public static void main" + tail
+
+
+def test_functions_nothing_calls_do_not_dilute_a_copy() -> None:
+    """Comparing every function, the padding cut this pair from 0.95 to 0.82."""
+    padded = _with_unused_library(ORIGINAL)
+    assert _score(padded, TEMPLATED) == _score(ORIGINAL, TEMPLATED)
+
+
+def test_unreachable_functions_are_left_out() -> None:
+    padded = _with_unused_library(ORIGINAL)
+    assert fa.function_tokens(padded, "java") == fa.function_tokens(ORIGINAL, "java")
+
+
+def test_public_methods_count_although_main_never_calls_them() -> None:
+    """An autograder calls public methods directly; a demo ``main`` must not hide them."""
+    code = (
+        "public class Grades {\n"
+        "    public int best(int[] marks) {\n"
+        "        int top = 0;\n"
+        "        for (int m : marks) if (m > top) top = m;\n"
+        "        return top;\n"
+        "    }\n"
+        "    @Override\n"
+        '    public String toString() { return "Grades" + 1; }\n'
+        "    static int unused(int x) { return x * x + 1; }\n"
+        "    public static void main(String[] args) { System.out.println(1); }\n"
+        "}\n"
+    )
+    units = fa.function_tokens(code, "java")
+    assert units is not None
+    assert len(units) == 3  # best, toString, main; not unused
+
+
+def test_a_file_without_an_entry_point_keeps_every_function() -> None:
+    code = "public class Lib {\n" + UNUSED_LIBRARY + "}\n"
+    units = fa.function_tokens(code, "java")
+    assert units is not None and len(units) == 3
+
+
+def test_calls_on_masked_lines_still_reach_their_functions() -> None:
+    """Masking a shared ``main`` must not make the student's functions unreachable."""
+    call = frozenset(
+        number
+        for number, line in enumerate(ORIGINAL.splitlines(), 1)
+        if "solve(n, k, pos, temp);" in line
+    )
+    assert fa.function_tokens(ORIGINAL, "java", call) is not None
+    masked = fa.comparable_units(ORIGINAL, "java", call)
+    assert masked is not None
+    assert any(len(u) > 100 for u in masked)  # solve is still compared
+
+
+def test_functions_callable_from_other_files_are_kept() -> None:
+    """C functions without ``static`` and public Python functions may be called by a harness."""
+    c_code = (
+        "int add(int a, int b) { return a + b; }\n"
+        "static int hidden(int a) { return a * 2; }\n"
+        "int main(void) { return 0; }\n"
+    )
+    assert len(fa.function_tokens(c_code, "c") or []) == 2
+    py_code = (
+        "def area(w, h):\n    return w * h\n\n"
+        "def _helper(x):\n    return x + 1\n\n"
+        "if __name__ == '__main__':\n    print(area(2, 3))\n"
+    )
+    assert len(fa.function_tokens(py_code, "python") or []) == 1

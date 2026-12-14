@@ -418,6 +418,64 @@ python -m src.backend.benchmark scoreboard \
   --baseline reports/class_evaluation/align_20261211/shipped
 ```
 
+### 1.5 Reachable functions only (14 December): candidate, awaiting merge
+
+Function alignment now compares only the functions a program can run. These are the
+functions reachable by name from an entry point (`main`, or top-level code that calls a
+function), plus those code outside the file can call under the language's own visibility
+rules. A file with no entry point keeps every function. Calls are resolved by name, so overloads
+and shadowed names keep every function that shares the name.
+
+The rules for what outside code can call:
+- Java: public or annotated methods.
+- C#: public methods, or methods with attributes.
+- C/C++: functions not declared `static`.
+- Go: capitalized names.
+- Rust: `pub` functions.
+- JS/TS: exported functions and class methods.
+- Python: names without a leading underscore, dunders and decorated functions.
+
+The gap it closes: a contest template carries a library of unused helpers. On the smaller side
+of a pair, those helpers dilute the copied core. In the test fixture, padding a copy with three
+unused methods cut its score from 0.95 to 0.82.
+
+- **Masked lines still count as calls.** Names on masked starter-code lines still count as
+  calls, so masking a shared `main` does not make the student's functions unreachable.
+- **Why the visibility roots:** they keep autograded code. A test harness calls public methods
+  directly, and a demo `main` must not hide them. For C/C++ and Python, the rules make this
+  almost a no-op. No labelled corpus in those languages has unused-code padding.
+- **Offline (signal alone, masked):** ConPlag 0.950 (0.940 before), IR-Plag 0.710, Kaggle 0.863.
+  Counting every public Java method as a root (rather than only non-static ones) cost 0.001.
+- **Not adopted: dropping functions shared verbatim by several files in the class.** Offline it
+  adds about +0.009 ConPlag. At ≥3 files it also lifts Kaggle to 0.89. It lowers IR-Plag, whose
+  classes are copy rings. A function shared by a ring of colluding students is exactly the
+  evidence it would discard. It needs a decision before any further work.
+
+Full pipeline, out of fold (`reports/class_evaluation/reach_20261214/`):
+
+| Run | Model | ConPlag AUC | Recall / innocent ≥0.35 | Recall / innocent ≥0.65 | Kaggle AUC | IR-Plag AUC |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| `CLASS_EVAL_20261211_192759` | promoted (§ 1.4) | 0.921 | 78.5% / 9.5% | 50.6% / 1.5% | 0.871 | 0.694 |
+| `CLASS_EVAL_20261214_130334` | reachable, retrained | **0.931** | **79.7% / 9.2%** | **53.8% / 1.4%** | 0.870 | 0.696 |
+
+Against the promoted model (paired, 95%, by class):
+- **ConPlag:** AUC **+0.010 (+0.006 to +0.015)**.
+  - At the review band, recall +1.2 pts (+0.0 to +2.1) and innocent pairs −0.3 pts (−1.5 to +0.5).
+  - At the high band, recall **+3.2 pts (+1.0 to +5.2)** and innocent pairs −0.2 pts.
+- **By class:** 7 of 28 classes improve by more than 0.01 and none drop. `conplag/1`, which fell
+  in § 1.4, recovers (0.930 → 0.944).
+- **Kaggle:** −0.001, within noise.
+- **IR-Plag:** +0.002. Innocent pairs at the high band +2.9 pts, which is 3 of 105 pairs in
+  hello-world-sized classes.
+
+Weights: function_alignment 5.50, structural 2.27, coverage 1.42, ngram 1.10, logic_flow 0.43, the
+rest 0; intercept −6.65. The artifact must ship with the code change, because the promoted
+model was fitted to the old signal values.
+
+Reproduce: as § 1.4, with `B=reports/fusion_training/reach_20261214` and output
+`reports/class_evaluation/reach_20261214/nonneg9`. Use a fresh `--cache`, because the feature
+cache does not notice a change inside a feature's code.
+
 ### AI-authorship training data generator (step 3, started 9 December)
 
 `benchmark/generators/ai_solutions.py` builds labelled AI-vs-human Python for the AI
