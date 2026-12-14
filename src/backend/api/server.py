@@ -14834,6 +14834,7 @@ LEARNED_SIGNAL_LABELS = {
     "logic_flow": "Logic flow",
     "coverage": "Matched-line coverage",
     "structural_containment": "Shared program structure",
+    "function_alignment": "Matching functions",
 }
 
 

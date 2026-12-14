@@ -16,7 +16,10 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path
 from statistics import median
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from src.backend.engines.features.feature_extractor import AlignmentSources
 
 logger = logging.getLogger(__name__)
 
@@ -73,6 +76,7 @@ def _learned_inputs(features: Any, logic_flow: float) -> dict[str, float]:
         "coverage": getattr(features, "coverage", 0.0) or 0.0,
         "structural_containment": getattr(features, "structural_containment", 0.0)
         or 0.0,
+        "function_alignment": getattr(features, "function_alignment", 0.0) or 0.0,
     }
 
 
@@ -686,6 +690,32 @@ class BatchDetectionService:
             }
         )
 
+    def _without_shared_code(
+        self, code_a: str, code_b: str
+    ) -> tuple[str, str, "AlignmentSources | None"]:
+        """Delete starter and class-shared lines, keeping what function alignment needs.
+
+        Returns both files with those lines deleted, plus the originals and the deleted
+        line numbers (None when nothing was removed), so function alignment can mask the
+        lines instead of losing the functions a deleted header opened.
+        """
+        from src.backend.engines.features.feature_extractor import AlignmentSources
+
+        starter_remover = getattr(self, "starter_remover", None)
+        if not starter_remover:
+            return code_a, code_b, None
+        removed_a = starter_remover.remove(code_a)
+        removed_b = starter_remover.remove(code_b)
+        sources = None
+        if removed_a.removed_lines or removed_b.removed_lines:
+            sources = AlignmentSources(
+                original_a=code_a,
+                original_b=code_b,
+                removed_a=frozenset(removed_a.removed_lines),
+                removed_b=frozenset(removed_b.removed_lines),
+            )
+        return removed_a.filtered_source, removed_b.filtered_source, sources
+
     def _compare_single_pair(
         self,
         submissions: dict[str, str],
@@ -700,11 +730,9 @@ class BatchDetectionService:
         """
         from src.backend.infrastructure.code_chunker import should_chunk
 
-        ca, cb = submissions[fa], submissions[fb]
-        starter_remover = getattr(self, "starter_remover", None)
-        if starter_remover:
-            ca = starter_remover.remove(ca).filtered_source
-            cb = starter_remover.remove(cb).filtered_source
+        ca, cb, alignment_sources = self._without_shared_code(
+            submissions[fa], submissions[fb]
+        )
 
         # Check if either file needs chunking (>10k lines)
         needs_chunking = should_chunk(ca, threshold=10000) or should_chunk(
@@ -716,7 +744,9 @@ class BatchDetectionService:
             return self._compare_chunked_pair(ca, cb, fa, fb, highlighter)
 
         # Standard comparison for normal-sized files
-        features = self.extractor.extract(ca, cb, filename_a=fa, filename_b=fb)
+        features = self.extractor.extract(
+            ca, cb, filename_a=fa, filename_b=fb, alignment_sources=alignment_sources
+        )
         logic_flow = _logic_flow_similarity(ca, cb)
         fused = self.fusion.fuse(features, logic_flow=logic_flow)
         final_score, review_hold = self._scored(features, logic_flow, fused, ca, cb)
@@ -788,12 +818,12 @@ class BatchDetectionService:
                 )
                 continue
 
-            ca, cb = submissions[fa], submissions[fb]
-            starter_remover = getattr(self, "starter_remover", None)
-            if starter_remover:
-                ca = starter_remover.remove(ca).filtered_source
-                cb = starter_remover.remove(cb).filtered_source
-            features = self.extractor.extract(ca, cb, filename_a=fa, filename_b=fb)
+            ca, cb, alignment_sources = self._without_shared_code(
+                submissions[fa], submissions[fb]
+            )
+            features = self.extractor.extract(
+                ca, cb, filename_a=fa, filename_b=fb, alignment_sources=alignment_sources
+            )
             logic_flow = _logic_flow_similarity(ca, cb)
             fused = self.fusion.fuse(features, logic_flow=logic_flow)
             raw_score = self._primary_score(features, logic_flow, fused, ca, cb)
@@ -1043,6 +1073,7 @@ class BatchDetectionService:
             "logic_flow",
             "coverage",
             "structural_containment",
+            "function_alignment",
         ]
         for key in feature_keys:
             values = [r.get(key, 0) for r in chunk_comparisons if key in r]

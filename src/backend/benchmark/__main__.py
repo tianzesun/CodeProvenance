@@ -451,7 +451,8 @@ def main() -> int:
         default=None,
         help=(
             "Inputs to fit (default: the shipped seven). Any of: ast fingerprint "
-            "embedding ngram winnowing logic_flow coverage structural_containment. "
+            "embedding ngram winnowing logic_flow coverage structural_containment "
+            "function_alignment. "
             "The cache stores all of them, so changing this does not re-extract"
         ),
     )

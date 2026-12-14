@@ -74,6 +74,31 @@ def test_results_carry_structural_containment(tmp_path: Path) -> None:
     assert result.features["structural_containment"] == 1.0
 
 
+def test_results_carry_function_alignment(tmp_path: Path) -> None:
+    """The training runner reads ``result.features``, so the new input must be there."""
+    service = BatchDetectionService()
+    service.learned_scorer = _scorer(tmp_path)
+
+    (result,) = service.compare_all_pairs({"a.py": CODE_A, "b.py": CODE_B})
+
+    # CODE_B renames every identifier, which function alignment ignores.
+    assert result.features["function_alignment"] == 1.0
+
+
+def test_unparsed_languages_fall_back_to_structural_containment(tmp_path: Path) -> None:
+    """No parser must not read as "no matching functions" (0.0)."""
+    service = BatchDetectionService()
+    service.learned_scorer = _scorer(tmp_path)
+
+    (result,) = service.compare_all_pairs({"a.kt": CODE_A, "b.kt": CODE_B})
+
+    assert (
+        result.features["function_alignment"]
+        == result.features["structural_containment"]
+    )
+    assert result.features["function_alignment"] > 0.5
+
+
 def test_unparsed_languages_fall_back_to_lexical_structure(tmp_path: Path) -> None:
     """No parser must not read as "no shared structure" (0.0)."""
     service = BatchDetectionService()
@@ -82,3 +107,30 @@ def test_unparsed_languages_fall_back_to_lexical_structure(tmp_path: Path) -> No
     (result,) = service.compare_all_pairs({"a.kt": CODE_A, "b.kt": CODE_B})
 
     assert result.features["structural_containment"] > 0.5
+
+
+def test_function_alignment_masks_class_shared_lines(tmp_path: Path) -> None:
+    """Shared lines are deleted for every other feature but masked for function alignment.
+
+    The class shares each function's header, so deleting those lines would leave the
+    bodies outside any function and score the pair as a whole-file blur.
+    """
+    body = "    total = 0\n    for x in xs:\n        if x % {m} == 0:\n            total += x * {k}\n    return total\n"
+    shared_header = "def compute(xs):\n"
+    files = {
+        f"s{i}.py": shared_header
+        + body.format(m=i + 2, k=i + 3)
+        + "\nprint(compute([1, 2, 3]))\n"
+        for i in range(6)
+    }
+    service = BatchDetectionService(infer_common_code=True)
+    service.learned_scorer = _scorer(tmp_path)
+    service.compare_all_pairs(files, use_parallel=False)
+    remover = service.starter_remover
+    assert remover is not None
+
+    a, b = files["s0.py"], files["s1.py"]
+    stripped_a, _stripped_b, sources = service._without_shared_code(a, b)
+    assert sources is not None
+    assert sources.original_a == a and 1 in sources.removed_a
+    assert "def compute" not in stripped_a
