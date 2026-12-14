@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import { useEffect, useId, useRef } from 'react';
 import { motion, type Transition } from 'framer-motion';
 import { AlertCircle, ArrowRight, ChevronLeft, ChevronRight, Loader2, X } from 'lucide-react';
 
@@ -214,28 +215,115 @@ export function Pagination({ page, totalPages, onPageChange, label = 'rows' }: P
   );
 }
 
+const FOCUSABLE =
+  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+// A dialog that behaves like one: Escape closes it, focus moves in when it opens, Tab stays inside, and
+// focus returns to whatever opened it. Before, Escape did nothing, focus stayed on the page behind the
+// overlay, and Tab walked through controls the overlay was covering.
 export function Modal({ open, title, description, onClose, children, footer }: ModalProps) {
+  const panelRef = useRef<HTMLDivElement>(null);
+  // The latest onClose, read by the key handler without re-running the open effect (which would re-focus).
+  const onCloseRef = useRef(onClose);
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
+  const titleId = useId();
+  const descriptionId = useId();
+  // The last element focused outside the dialog. A field with autoFocus takes focus before the open effect
+  // runs, so document.activeElement there is already inside the dialog, not the button that opened it.
+  const lastOutsideFocus = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    const track = (event: FocusEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target && !panelRef.current?.contains(target)) lastOutsideFocus.current = target;
+    };
+    document.addEventListener('focusin', track);
+    return () => document.removeEventListener('focusin', track);
+  }, []);
+
+  useEffect(() => {
+    if (!open) return undefined;
+    const panel = panelRef.current;
+    const active = document.activeElement as HTMLElement | null;
+    const opener = active && !panel?.contains(active) ? active : lastOutsideFocus.current;
+    const focusables = () =>
+      Array.from(panel?.querySelectorAll<HTMLElement>(FOCUSABLE) || []).filter(
+        (el) => el.offsetParent !== null || el === document.activeElement,
+      );
+    // The first control in the body or footer (for a confirmation, Cancel), not the close icon.
+    const initial =
+      panel?.querySelector<HTMLElement>('[data-autofocus]') ||
+      focusables().find((el) => !el.hasAttribute('data-dialog-close')) ||
+      focusables()[0] ||
+      panel;
+    // Leave focus where autoFocus put it; otherwise move it in.
+    if (!panel?.contains(document.activeElement)) initial?.focus();
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        // Stop here so the page's own Escape handling (closing a pair, a menu) doesn't also run.
+        event.stopPropagation();
+        event.preventDefault();
+        onCloseRef.current();
+        return;
+      }
+      if (event.key !== 'Tab') return;
+      const items = focusables();
+      if (items.length === 0) {
+        event.preventDefault();
+        return;
+      }
+      const first = items[0];
+      const last = items[items.length - 1];
+      const active = document.activeElement;
+      if (event.shiftKey && (active === first || !panel?.contains(active))) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && (active === last || !panel?.contains(active))) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    // On the document, so controls inside the dialog handle their own keys first, and stopPropagation keeps
+    // the page's window-level handlers (closing a pair, paging) from acting behind the dialog.
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      if (opener && document.contains(opener)) opener.focus();
+    };
+  }, [open]);
+
   if (!open) return null;
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-sm"
-      role="dialog"
-      aria-modal="true"
-      aria-label={title}
       onClick={onClose}
     >
       <div
-        className="theme-card-strong w-full max-w-lg rounded-[24px] p-6 shadow-2xl"
+        ref={panelRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        aria-describedby={description ? descriptionId : undefined}
+        tabIndex={-1}
+        className="theme-card-strong w-full max-w-lg rounded-[24px] p-6 shadow-2xl outline-none"
         onClick={(event) => event.stopPropagation()}
       >
         <div className="flex items-start justify-between gap-4">
           <div>
-            <h2 className="theme-section-title text-lg">{title}</h2>
+            <h2 id={titleId} className="theme-section-title text-lg">{title}</h2>
             {description && (
-              <p className="mt-1 text-sm text-[var(--text-muted)]">{description}</p>
+              <p id={descriptionId} className="mt-1 text-sm text-[var(--text-muted)]">{description}</p>
             )}
           </div>
-          <button type="button" onClick={onClose} aria-label="Close dialog" className="theme-icon-button">
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close dialog"
+            data-dialog-close=""
+            className="theme-icon-button"
+          >
             <X size={15} />
           </button>
         </div>
