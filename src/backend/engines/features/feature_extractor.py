@@ -148,6 +148,16 @@ _TOKEN_RE = re.compile(
 )
 
 
+@dataclass(frozen=True)
+class AlignmentSources:
+    """Original sources and their removed (class-shared or starter) line numbers, 1-based."""
+
+    original_a: str
+    original_b: str
+    removed_a: frozenset[int]
+    removed_b: frozenset[int]
+
+
 @dataclass
 class FeatureVector:
     """Similarity scores from each detection engine.
@@ -203,6 +213,10 @@ class FeatureVector:
     # Share of the smaller file's syntax-structure fingerprints found in the other
     # (``engines.similarity.structural_containment``). A learned-fusion input only.
     structural_containment: float = 0.0
+
+    # Length-weighted best-match alignment of each function with its counterpart
+    # (``engines.similarity.function_alignment``). A learned-fusion input only.
+    function_alignment: float = 0.0
 
     # Evidence fields for rule-based decisions
     ast_evidence: dict[str, Any] = field(default_factory=dict)
@@ -354,6 +368,7 @@ class FeatureExtractor:
         code_b: str,
         filename_a: str | None = None,
         filename_b: str | None = None,
+        alignment_sources: AlignmentSources | None = None,
     ) -> FeatureVector:
         """Run all enabled engines and collect scores.
 
@@ -362,6 +377,10 @@ class FeatureExtractor:
             code_b: Source code of the second file.
             filename_a: Optional filename for file type classification.
             filename_b: Optional filename for file type classification.
+            alignment_sources: When ``code_a``/``code_b`` had class-shared or starter
+                lines deleted, each file's original source and the deleted line
+                numbers. Function alignment masks those lines in the original
+                instead, so deleting a shared method header keeps its function whole.
 
         Returns:
             A FeatureVector with a score from each engine.
@@ -389,6 +408,9 @@ class FeatureExtractor:
         cf_comparison = self._run_control_flow(code_a, code_b)
         coverage = self._compute_code_coverage(code_a, code_b)
         structural = self._run_structural_containment(code_a, code_b, filename_a, filename_b)
+        aligned = self._run_function_alignment(
+            code_a, code_b, filename_a, filename_b, structural, alignment_sources
+        )
 
         depth_a = cf_comparison.get("depth_a", 0) or 0
         depth_b = cf_comparison.get("depth_b", 0) or 0
@@ -424,6 +446,7 @@ class FeatureExtractor:
             ast_evidence=evidence,
             coverage=coverage,
             structural_containment=structural,
+            function_alignment=aligned,
         )
 
     def to_features(self, fv: FeatureVector) -> list[float]:
@@ -655,6 +678,43 @@ class FeatureExtractor:
         except Exception as exc:  # one engine must not fail the pair
             logger.warning("structural_containment failed: %s", exc)
             return 0.0
+
+    def _run_function_alignment(
+        self,
+        a: str,
+        b: str,
+        filename_a: str | None,
+        filename_b: str | None,
+        fallback: float,
+        sources: AlignmentSources | None = None,
+    ) -> float:
+        """Score function alignment, or return ``fallback`` when no parser fits.
+
+        The fallback is the pair's structural containment, so a pair in an unparsed
+        language reads as "no extra evidence" rather than "nothing in common" (0.0).
+        With ``sources``, the original files are scored with their removed lines masked.
+        """
+        from src.backend.engines.similarity import function_alignment as fa
+        from src.backend.engines.similarity.structural_containment import (
+            language_for_filename,
+        )
+
+        try:
+            language = language_for_filename(filename_a) or language_for_filename(filename_b)
+            if sources is None:
+                score = fa.function_alignment(a, b, language)
+            else:
+                score = fa.function_alignment(
+                    sources.original_a,
+                    sources.original_b,
+                    language,
+                    sources.removed_a,
+                    sources.removed_b,
+                )
+            return float(fallback if score is None else score)
+        except Exception as exc:  # one engine must not fail the pair
+            logger.warning("function_alignment failed: %s", exc)
+            return fallback
 
     def _run_graph(self, a: str, b: str) -> float | None:
         """Run CFG/DFG graph similarity when the graph backend supports the input."""

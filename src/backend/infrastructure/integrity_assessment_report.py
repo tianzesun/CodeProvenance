@@ -135,6 +135,7 @@ ENGINE_LABELS = {
     "fingerprint": "Token fingerprint",
     "ast": "Structure (AST)",
     "structural_containment": "Shared program structure",
+    "function_alignment": "Matching functions",
 }
 
 #: Band edges, matching the product's risk levels (``_risk_level``) and review bands.

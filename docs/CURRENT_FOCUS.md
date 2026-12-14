@@ -114,6 +114,16 @@ as its UI.
     ≥0.875 gate by 0.002 (0.873 vs 0.880), a difference the interval doesn't separate
     from zero. Rollback: `git checkout <previous commit> --
     src/backend/engines/similarity/models/learned_fusion_model.json`.
+- **Function alignment** (2026-12-11, branch `feat/function-alignment`;
+  `docs/BENCHMARK_WORK.md` § 1.4):
+  - New learned input `function_alignment`: per-function, order-aware token alignment,
+    ignoring names, values and comments.
+  - Class-shared lines are masked for it rather than deleted, so shared headers don't
+    dissolve functions.
+  - A 9-feature non-negative candidate lifts ConPlag AUC 0.868 → 0.921 out of fold (+0.053, CI
+    +0.039 to +0.068). Recall at review goes up 14.7 pts with fewer innocent pairs.
+  - Kaggle is 0.871 vs 0.873, within noise.
+  - **Not promoted.** It is awaiting the user's decision.
 - **Generated Python copies pilot** (2026-12-08; `docs/BENCHMARK_WORK.md` § 1.3): a
   PROGpedia-based generator of labelled Python copies. Training on them changes no corpus
   beyond noise (Kaggle AUC +0.001, CI −0.001 to +0.003), because the production model

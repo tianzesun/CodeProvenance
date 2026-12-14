@@ -345,6 +345,77 @@ python -m src.backend.benchmark.generators.llm_disguises analyse reports/class_e
 python -m src.backend.benchmark.generators.llm_disguises build --out <dir>
 ```
 
+### 1.4 Function alignment (11 December): candidate, awaiting promotion decision
+
+New learned input `function_alignment` (`engines/similarity/function_alignment.py`). Each file
+is split into functions with tree-sitter. Each function becomes a token sequence: names and
+literal values become placeholders (small integers are kept), comments are dropped, and
+keywords, operators and type names are kept. Every function on the smaller side is aligned with
+its best counterpart on the other side (`SequenceMatcher` ratio, length-weighted mean).
+Functions under 20 tokens are not compared alone. A script with no such function counts as one
+unit. Languages without a parser fall back to `structural_containment`.
+
+It targets the copy that whole-file measures dilute: the solution pasted into the copier's own
+template (other reader class, other helpers, the algorithm moved from `main()` into `solve()`).
+
+- **Class-shared code is masked, not deleted.** Production deletes shared lines before
+  extracting features. Deleting a shared `public static void main(...) {` line dissolves the
+  function it opened, which cost ConPlag 0.07 AUC at the signal level (0.869 vs 0.940 masked).
+  `BatchDetectionService._without_shared_code` passes the original sources and the removed line
+  numbers (`AlignmentSources`), and the signal drops those lines' tokens after parsing. Other
+  features still see the stripped sources, as before.
+- Signal alone, on labelled pairs, with shared code masked: ConPlag AUC 0.940 (structural
+  containment 0.875), IR-Plag 0.710, Kaggle 0.863.
+- **Caveat:** files over 10,000 lines go through the chunked path, which still uses stripped
+  chunks without masking. No labelled corpus has files that large.
+
+Full pipeline, out of fold for IR-Plag and ConPlag (`reports/class_evaluation/align_20261211/`):
+
+| Run | Model | ConPlag AUC | Recall / innocent ≥0.35 | Recall / innocent ≥0.65 | Kaggle AUC | IR-Plag AUC |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| `CLASS_EVAL_20261211_175157` | shipped (`nonneg8`) | 0.868 | 63.7% / 11.1% | 43.8% / 1.5% | 0.873 | 0.643 |
+| `CLASS_EVAL_20261211_175447` | `nonneg9`, shared lines deleted | 0.881 | 70.1% / 9.7% | 47.8% / 1.7% | 0.871 | 0.675 |
+| `CLASS_EVAL_20261211_192759` | `nonneg9`, shared lines masked | **0.921** | **78.5% / 9.5%** | **50.6% / 1.5%** | 0.871 | 0.694 |
+
+Masked candidate against shipped (paired, 95%, by class): ConPlag AUC **+0.053 (+0.039 to
++0.068)**; recall at the review band **+14.7 pts (+9.8 to +20.6)** with innocent pairs −1.5 pts
+(−3.0 to +0.3); recall at the high band +6.8 pts (+3.5 to +11.1) with innocent pairs unchanged
+(+0.0, −0.6 to +0.7). IR-Plag +0.051 (−0.021 to +0.132). Kaggle −0.002 (−0.015 to +0.011, by
+pair, so too narrow). Share of ConPlag pairs shown at review: 5.4% vs 5.6%. Kaggle: 5.2% vs 4.9%.
+
+- Weights (non-negative fit, cv AUC 0.9005): function_alignment 5.05, structural 2.45,
+  coverage 1.48, ngram 1.08, logic_flow 0.51, the rest 0; intercept −6.50.
+- By class: 19 of 28 improve by more than 0.01 AUC and 4 drop. The only ConPlag drop is
+  `conplag/1` (0.950 → 0.930). The other three are IR-Plag classes: case-06 −0.060,
+  case-02 −0.028, case-05 −0.011.
+- IR-Plag pairs shown at review rise from 49.6% to 61.0%. These are hello-world-sized classes in
+  which 355 of 460 labelled pairs are copies.
+- **Gate status:** ConPlag ≥ 0.85 out of fold — pass (0.921). Innocent at the high band ≤ 2.5% —
+  pass (1.5%). IR-Plag not lower — pass. Kaggle ≥ 0.875 — fail (0.871). Shipped fails it too
+  (0.873), and the difference is within noise. Kaggle labels are noisy in both directions, so
+  do not tune on them.
+- Not promoted yet. Promotion means copying `nonneg9.json` to
+  `src/backend/engines/similarity/models/learned_fusion_model.json` and re-measuring the
+  README's figures.
+
+Reproduce (GPU host):
+
+```bash
+B=reports/fusion_training/align_20261211
+python -m src.backend.benchmark fusion-train-learned --datasets IR-Plag-Dataset conplag \
+  --cache $B/features.jsonl --output $B/nonneg9 --artifact $B/nonneg9.json \
+  --fold-artifacts $B/folds_nonneg9 --non-negative \
+  --features ast fingerprint embedding ngram winnowing logic_flow coverage \
+    structural_containment function_alignment
+python -m src.backend.benchmark.runners.class_evaluation_runner \
+  --datasets conplag IR-Plag-Dataset kaggle_student_code \
+  --output reports/class_evaluation/align_20261211/nonneg9_masked \
+  --artifact $B/nonneg9.json --fold-artifacts $B/folds_nonneg9
+python -m src.backend.benchmark scoreboard \
+  --class-eval reports/class_evaluation/align_20261211/nonneg9_masked \
+  --baseline reports/class_evaluation/align_20261211/shipped
+```
+
 ### AI-authorship training data generator (step 3, started 9 December)
 
 `benchmark/generators/ai_solutions.py` builds labelled AI-vs-human Python for the AI

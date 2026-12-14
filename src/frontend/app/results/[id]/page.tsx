@@ -306,6 +306,11 @@ const ENGINE_META = {
     what: 'How much of the smaller file’s syntax structure appears in the other, ignoring names, values and comments.',
     why: 'The same program structure appears in both files, even where names or formatting were changed.',
   },
+  function_alignment: {
+    name: 'Matching functions',
+    what: 'How closely each function in the smaller file matches its closest function in the other, statement by statement, ignoring names, values and comments.',
+    why: 'The same functions appear in both files, even where they were moved into a different program around them.',
+  },
 };
 
 function normalizeKeyword(key) {

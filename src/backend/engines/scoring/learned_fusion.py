@@ -37,6 +37,7 @@ DEFAULT_FEATURE_NAMES: tuple[str, ...] = (
 LEARNED_INPUT_NAMES: tuple[str, ...] = (
     *DEFAULT_FEATURE_NAMES,
     "structural_containment",
+    "function_alignment",
 )
 
 
