@@ -86,6 +86,7 @@ def test_benchmark_pair_scores_keep_raw_score_as_primary() -> None:
             code_b: str,
             filename_a: str | None = None,
             filename_b: str | None = None,
+            alignment_sources: object = None,
         ) -> _DummyFeatures:
             return _DummyFeatures(0.60)
 
@@ -128,6 +129,7 @@ def test_compare_pairs_reports_progress_per_pair() -> None:
             code_b: str,
             filename_a: str | None = None,
             filename_b: str | None = None,
+            alignment_sources: object = None,
         ) -> _DummyFeatures:
             return _DummyFeatures(0.60)
 
@@ -165,6 +167,7 @@ def test_compare_pairs_without_callback_still_works() -> None:
             code_b: str,
             filename_a: str | None = None,
             filename_b: str | None = None,
+            alignment_sources: object = None,
         ) -> _DummyFeatures:
             return _DummyFeatures(0.60)
 
