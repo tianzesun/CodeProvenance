@@ -17,14 +17,14 @@ deployment.
 ## 🎯 Why IntegrityDesk?
 
 Traditional tools such as MOSS and JPlag apply one algorithm and return one number.
-IntegrityDesk scores each pair with a **learned model over eight similarity signals**,
+IntegrityDesk scores each pair with a **learned model over nine similarity signals**,
 shows which of them raised that pair's score, adds an **8-signal AI detector**, and turns
 flags into cases with a per-student evidence dossier and viva questions.
 
 On ConPlag (911 human-annotated contest pairs), with each contest problem scored by a
-model that never saw it, it reaches AUC 0.868 (95% interval 0.829–0.911; JPlag 0.821 and
-Dolos 0.838 on the same pairs), and 1.5% of innocent pairs reach its high band. Like those
-tools, it still misses many copies rewritten inside a student's own scaffolding.
+model that never saw it, it reaches AUC 0.921 (95% interval 0.890–0.954; JPlag 0.821 and
+Dolos 0.838 on the same pairs). 78.5% of copies reach its review band, and 1.5% of innocent
+pairs reach its high band. About one copy in five still scores below review.
 Measurements and caveats: `docs/BENCHMARK_WORK.md`.
 
 ### ✨ What was added recently
@@ -46,7 +46,7 @@ Measurements and caveats: `docs/BENCHMARK_WORK.md`.
 
 | Feature | MOSS | JPlag | IntegrityDesk |
 |---------|------|-------|----------------|
-| Engines | 1 (Winnowing) | 1–3 | 8 signals combined by a learned model (see below) |
+| Engines | 1 (Winnowing) | 1–3 | 9 signals combined by a learned model (see below) |
 | Weight learning | Manual | Manual | Learned fusion model; Optuna tuner for benchmark runs |
 | Threshold optimization | Fixed | Fixed | PR-curve / F1 analysis in benchmarks; product bands fixed until a student holdout exists |
 | Risk levels | ❌ | ❌ | ✅ (CRITICAL / HIGH / MEDIUM / LOW) |
@@ -64,17 +64,18 @@ Measurements and caveats: `docs/BENCHMARK_WORK.md`.
 
 ### 1. Multi-Engine Similarity Detection
 
-The production score is a logistic model over eight signals
+The production score is a logistic model over nine signals
 (`src/backend/engines/similarity/models/learned_fusion_model.json`), listed by their weight.
 Every weight was fitted at or above zero, so no signal can lower a score:
 
 | Signal | Method | Role in the score |
 |--------|--------|-------------------|
-| **Shared program structure** (structural containment) | Syntax-tree k-grams with names, values and comments ignored; share of the smaller file found in the other | Strongest: the same program shape, even after renaming or inside a template |
+| **Matching functions** (function alignment) | Each function in the smaller file aligned with its closest function in the other, statement by statement, names, values and comments ignored | Strongest: the same functions, even when moved into a different program around them |
+| **Shared program structure** (structural containment) | Syntax-tree k-grams with names, values and comments ignored; share of the smaller file found in the other | Strong: the same program shape, even after renaming or inside a template |
 | **Matched-line coverage** | Share of lines inside matched blocks | Raises the score |
 | **Token n-gram match** | Consecutive token runs | Raises the score |
 | **Logic flow** | Order and shape of control flow | Raises the score |
-| **Semantic meaning** (embedding) | UniXcoder, CPU or GPU | Little effect |
+| **Semantic meaning** (embedding) | UniXcoder, CPU or GPU | Zero weight |
 | **Chunk hash match** (winnowing) | Adaptive k-gram fingerprinting | Zero weight: adds nothing once the signals above are known |
 | **Token fingerprint** | Token-sequence overlap | Zero weight |
 | **Structure** (AST) | Tree paths, subtree hashes | Zero weight |
@@ -451,12 +452,14 @@ See `docs/LOAD_TESTING.md`.
 | **T1** Identical copy | Whitespace/comment changes | Reliably: 4 of 5 Kaggle pairs scored 1.0; the fifth, a very short file, was held at review (0.5) by design |
 | **T2** Renamed | Identifier renaming | Reliably: all 24 renamed Kaggle copies scored 1.0 (in-sample: Kaggle is in the training set) |
 | **T3** Restructured | Added/removed/reordered statements | Partly: logic flow and the structure floor help; heavy rewrites score low |
-| **T4** Semantic clone | Different syntax, same behavior | Rarely: embedding has little weight and execution is not run on uploads |
+| **T4** Semantic clone | Different syntax, same behavior | Rarely: embedding has zero weight and execution is not run on uploads |
 | **T5** Independent work | No evidence of copying | Same-task solutions can still score high; read the evidence |
 
-On ConPlag, copies scoring at or above 0.75 were near-verbatim, while copies rewritten
-inside a student's own scaffolding looked like independent work to every signal (and to
-JPlag and Dolos). See `docs/BENCHMARK_WORK.md` § ConPlag.
+In the November ConPlag audit, copies scoring at or above 0.75 were near-verbatim, while
+copies rewritten inside a student's own scaffolding looked like independent work to every
+signal (and to JPlag and Dolos). Function alignment (December) targets those copies: it lifted
+the share of ConPlag copies reaching review from 63.7% to 78.5%. See `docs/BENCHMARK_WORK.md`
+§ ConPlag and § 1.4.
 
 ### Risk Bands
 

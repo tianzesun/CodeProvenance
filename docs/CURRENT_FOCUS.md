@@ -123,7 +123,8 @@ as its UI.
   - A 9-feature non-negative candidate lifts ConPlag AUC 0.868 → 0.921 out of fold (+0.053, CI
     +0.039 to +0.068). Recall at review goes up 14.7 pts with fewer innocent pairs.
   - Kaggle is 0.871 vs 0.873, within noise.
-  - **Not promoted.** It is awaiting the user's decision.
+  - **Promoted to production on 14 December** by decision. Rollback: `git checkout 9d7734f8 --
+    src/backend/engines/similarity/models/learned_fusion_model.json`.
 - **Generated Python copies pilot** (2026-12-08; `docs/BENCHMARK_WORK.md` § 1.3): a
   PROGpedia-based generator of labelled Python copies. Training on them changes no corpus
   beyond noise (Kaggle AUC +0.001, CI −0.001 to +0.003), because the production model
