@@ -8,21 +8,23 @@
     "winnowing",
     "logic_flow",
     "coverage",
-    "structural_containment"
+    "structural_containment",
+    "function_alignment"
   ],
   "coefficients": [
     0.0,
     0.0,
-    0.1137935301725449,
-    1.047518333660375,
     0.0,
-    0.9255441407601299,
-    1.6666979020348582,
-    4.632967257560452
+    1.0803014894541085,
+    0.0,
+    0.5106527713213802,
+    1.476873962752298,
+    2.4479742949860275,
+    5.046719370395464
   ],
-  "intercept": -4.478051877664262,
+  "intercept": -6.502551746061029,
   "metadata": {
-    "trained_at": "2026-12-08T10:05:42",
+    "trained_at": "2026-12-11T16:23:00",
     "datasets": [
       "IR-Plag-Dataset",
       "conplag"
@@ -34,18 +36,18 @@
     "pair_count": 1371,
     "positive_pairs": 606,
     "negative_pairs": 765,
-    "cv_auc_roc": 0.8829,
+    "cv_auc_roc": 0.9005,
     "cv_mode": "leave-one-group-out",
     "production_fused_auc_roc": 0.7812,
     "model": "LogisticRegression(class_weight=balanced, coef>=0)",
-    "cv_best_f1": 0.7978,
-    "cv_best_threshold": 0.4,
+    "cv_best_f1": 0.8317,
+    "cv_best_threshold": 0.38,
     "cv_notes": "leave-one-group-out; a fold never splits one group across train and test.",
     "dataset_weighting": "proportional",
-    "feature_count": 8,
-    "git_commit": "254ef084dec88baa629459fde02059661a8e031c",
-    "feature_cache_recipe": "v1|microsoft/unixcoder-base|local|ast,coverage,embedding,fingerprint,logic_flow,ngram,structural_containment,winnowing",
-    "training_rows_sha256": "f40040a7d03e688b42436625451f32b0cdeaab6e539fea3041beb1f31354923f",
+    "feature_count": 9,
+    "git_commit": "ad04a5584b7d6e0945f7d54d6722011320186699",
+    "feature_cache_recipe": "v1|microsoft/unixcoder-base|local|ast,coverage,embedding,fingerprint,function_alignment,logic_flow,ngram,structural_containment,winnowing",
+    "training_rows_sha256": "a4a3c5e6695be074eb945109631da5ee55951ec6b4cf589dec7803b5d17af7c0",
     "seed": 42
   }
 }

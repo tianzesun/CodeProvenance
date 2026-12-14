@@ -345,7 +345,7 @@ python -m src.backend.benchmark.generators.llm_disguises analyse reports/class_e
 python -m src.backend.benchmark.generators.llm_disguises build --out <dir>
 ```
 
-### 1.4 Function alignment (11 December): candidate, awaiting promotion decision
+### 1.4 Function alignment (11 December): promoted
 
 New learned input `function_alignment` (`engines/similarity/function_alignment.py`). Each file
 is split into functions with tree-sitter. Each function becomes a token sequence: names and
@@ -394,9 +394,11 @@ pair, so too narrow). Share of ConPlag pairs shown at review: 5.4% vs 5.6%. Kagg
   pass (1.5%). IR-Plag not lower — pass. Kaggle ≥ 0.875 — fail (0.871). Shipped fails it too
   (0.873), and the difference is within noise. Kaggle labels are noisy in both directions, so
   do not tune on them.
-- Not promoted yet. Promotion means copying `nonneg9.json` to
-  `src/backend/engines/similarity/models/learned_fusion_model.json` and re-measuring the
-  README's figures.
+- **Promoted on 14 December** by decision: `nonneg9.json` is now
+  `src/backend/engines/similarity/models/learned_fusion_model.json`. The README quotes the
+  out-of-fold ConPlag figures above. The 63 Kaggle copies that scored 1.0 under the previous
+  model all still score 1.0, so the clone-type claims stand. Rollback: restore the file from
+  `9d7734f8`, which holds `baseline_20261208/nonneg8.json`.
 
 Reproduce (GPU host):
 

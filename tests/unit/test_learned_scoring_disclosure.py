@@ -26,9 +26,12 @@ def test_status_reports_what_the_model_weighs_strongest_first() -> None:
     assert {item["key"] for item in influence} == set(
         LearnedFusionScorer().feature_names
     )
-    # The shipped model leans on shared program structure, not on semantic similarity,
-    # and no signal can lower a score (it was fitted with every weight >= 0).
-    assert influence[0]["key"] == "structural_containment"
+    # The shipped model leans on matching functions and shared program structure, not
+    # on semantic similarity, and no signal can lower a score (every weight >= 0).
+    assert [item["key"] for item in influence[:2]] == [
+        "function_alignment",
+        "structural_containment",
+    ]
     by_key = {item["key"]: item["weight"] for item in influence}
     assert abs(by_key["embedding"]) < 0.5
     assert all(weight >= 0 for weight in weights)
