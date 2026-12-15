@@ -59,6 +59,23 @@ def _resolves_to_public_hosts(url: str) -> bool:
     return bool(addresses) and all(ipaddress.ip_address(a).is_global for a in addresses)
 
 
+class _RefuseRedirects(urllib.request.HTTPRedirectHandler):
+    """Treat a 3xx as the receiver's answer instead of following it."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        """Return no new request, so nothing is followed: the public-host checks
+        covered only the URL that was saved."""
+
+
+def open_without_redirects(request: urllib.request.Request, timeout: float) -> Any:
+    """Open ``request`` but never follow a redirect (a 3xx raises ``HTTPError``).
+
+    ``urlopen`` follows redirects to any host, so a public webhook URL that answered with
+    a redirect sent the server on to an address the SSRF checks had never seen.
+    """
+    return urllib.request.build_opener(_RefuseRedirects).open(request, timeout=timeout)
+
+
 def sign(body: bytes, timestamp: str, secret: str) -> str:
     """``sha256=<hex>`` HMAC of ``<timestamp>.<body>`` (receivers check it with the shared secret)."""
     digest = hmac.new(secret.encode(), timestamp.encode() + b"." + body, hashlib.sha256)
@@ -92,7 +109,7 @@ def post_webhook(url: str, payload: dict[str, Any]) -> bool:
         headers["X-IntegrityDesk-Signature"] = sign(body, timestamp, secret)
     request = urllib.request.Request(url, data=body, headers=headers, method="POST")
     try:
-        with urllib.request.urlopen(
+        with open_without_redirects(
             request, timeout=WEBHOOK_TIMEOUT_SECONDS
         ) as response:
             ok = 200 <= int(getattr(response, "status", 200)) < 300

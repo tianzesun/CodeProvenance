@@ -38,7 +38,7 @@ def posted(monkeypatch):
         captured.append(request)
         return FakeResponse()
 
-    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    monkeypatch.setattr(job_notifications, "open_without_redirects", fake_urlopen)
     monkeypatch.setattr(
         job_notifications, "_resolves_to_public_hosts", lambda url: True
     )
@@ -90,7 +90,9 @@ def test_private_or_plain_http_urls_are_never_called(posted, url) -> None:
 
 def test_a_host_resolving_to_a_private_address_is_not_called(monkeypatch) -> None:
     called = []
-    monkeypatch.setattr("urllib.request.urlopen", lambda *a, **k: called.append(a))
+    monkeypatch.setattr(
+        job_notifications, "open_without_redirects", lambda *a, **k: called.append(a)
+    )
     monkeypatch.setattr(
         "socket.getaddrinfo",
         lambda *a, **k: [(None, None, None, None, ("10.1.2.3", 0))],
@@ -227,3 +229,56 @@ def test_the_test_button_needs_a_saved_url(monkeypatch, override_setting):
     response = _admin_client(monkeypatch).post("/api/settings/webhook/test", json={})
 
     assert response.json()["ok"] is False
+
+
+def test_a_redirect_from_the_receiver_is_not_followed() -> None:
+    """The public-host checks cover the saved URL only, so a 3xx must not be followed."""
+    import threading
+    import urllib.error
+    import urllib.request
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    hits: list[str] = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            hits.append(self.path)
+            self.send_response(302)
+            self.send_header("Location", "/elsewhere")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        do_GET = do_POST
+
+        def log_message(self, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{server.server_port}/hook", data=b"{}", method="POST"
+        )
+        with pytest.raises(urllib.error.HTTPError) as raised:
+            job_notifications.open_without_redirects(request, timeout=5)
+        assert raised.value.code == 302
+    finally:
+        server.shutdown()
+        server.server_close()
+
+    assert hits == ["/hook"]
+
+
+def test_post_webhook_reports_a_redirect_as_not_delivered(monkeypatch) -> None:
+    import urllib.error
+
+    def redirected(request, timeout=None):
+        raise urllib.error.HTTPError(request.full_url, 302, "Found", {}, None)
+
+    monkeypatch.setattr(job_notifications, "open_without_redirects", redirected)
+    monkeypatch.setattr(
+        job_notifications, "_resolves_to_public_hosts", lambda url: True
+    )
+
+    assert job_notifications.post_webhook("https://hooks.example.com/a", {}) is False
