@@ -1480,14 +1480,25 @@ const ReviewBadge = ({ status }: { status: string }) => (
   </span>
 );
 
+// The pair's band as the results page shows it: the stored risk_level, else the band cut-offs
+// (Critical 85%, High 65%; engines/similarity/fp_baseline.py). At 90%/75% a 70% pair, High on its
+// results page, was labelled only "Flagged" here.
+function previewBand(result: SimilarityResult): 'critical' | 'high' | 'flagged' {
+  const level = String(result.risk_level || '').toUpperCase();
+  if (level === 'CRITICAL' || (!level && result.score >= 0.85)) return 'critical';
+  if (level === 'HIGH' || (!level && result.score >= 0.65)) return 'high';
+  return 'flagged';
+}
+
 const FindingPreviewRow = ({ result }: { result: SimilarityResult }) => {
-  const risk = result.score >= 0.9 ? 'Very high' : result.score >= 0.75 ? 'High' : 'Flagged';
-  const badgeTone = result.score >= 0.9
+  const band = previewBand(result);
+  const risk = band === 'critical' ? 'Critical' : band === 'high' ? 'High' : 'Flagged';
+  const badgeTone = band === 'critical'
     ? 'border-red-500/20 bg-red-500/10 text-red-600'
-    : result.score >= 0.75
+    : band === 'high'
       ? 'border-amber-500/20 bg-amber-500/10 text-amber-600'
       : 'border-blue-600/20 bg-blue-600/10 text-blue-600';
-  const barTone = result.score >= 0.9 ? 'bg-red-500' : result.score >= 0.75 ? 'bg-amber-500' : 'bg-blue-600';
+  const barTone = band === 'critical' ? 'bg-red-500' : band === 'high' ? 'bg-amber-500' : 'bg-blue-600';
 
   return (
     <div className="theme-card-muted rounded-[22px] px-4 py-4">

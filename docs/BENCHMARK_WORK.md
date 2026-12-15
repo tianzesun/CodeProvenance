@@ -476,6 +476,35 @@ Reproduce: as § 1.4, with `B=reports/fusion_training/reach_20261214` and output
 `reports/class_evaluation/reach_20261214/nonneg9`. Use a fresh `--cache`, because the feature
 cache does not notice a change inside a feature's code.
 
+### 1.6 In-product rates re-measured for the shipped model (15 December)
+
+`engines/similarity/similarity_fp_baseline.json`, the rates the results page shows beside the
+High count, still described the 8 December model. Both of its figures were re-measured on the
+shipped artifact (trained 2026-12-14):
+
+- **ConPlag**, out of fold with the `reach_20261214` fold models (run `CLASS_EVAL_20261215_010210`):
+  every one of the 911 labelled pairs scores exactly as in `CLASS_EVAL_20261214_130334`. Pooled
+  over labelled pairs: copies 79.7% / innocent 9.2% at ≥0.35, and 53.8% / 1.4% at ≥0.65 (was
+  63.7% / 11.1% and 43.8% / 1.5%). The JSON now carries these figures.
+- **Generated Python copies** (§ 1.3 corpus, shipped model, run `CLASS_EVAL_20261215_004047`,
+  same 187 labelled pairs as `copies_20261208/shipped`): copies 100% at both bands, as before.
+  **More innocent pairs are flagged than under the 8 December model:** 21.4% at ≥0.35 (was
+  12.5%) and 6.3% at ≥0.65 (was 3.6%; 0–22% by problem). On the 112 innocent pairs, 10
+  crossed into the review band and none left it (+8.9 pts, by-pair 95% CI +3.6 to +14.3,
+  too narrow because pairs within a problem are correlated). At the high band, 5 crossed up
+  and 2 down (+2.7 pts, −1.8 to +7.1). The JSON caveat now says "about 6% (0–22% by problem)".
+  The two runs differ by the whole 8 → 14 December change (function alignment, masking,
+  reachability, retrain), so this does not single out one cause. Short Python exercises are
+  the pilot's likely input, so this is worth checking on the labelled holdout before bands
+  move.
+
+Reproduce: `python -m src.backend.benchmark.runners.class_evaluation_runner --datasets conplag
+--fold-artifacts reports/fusion_training/reach_20261214/folds_nonneg9`, and
+`--datasets progpedia_copies_python` with the shipped model. The ConPlag run tonight scored the
+classes in five processes by calling the runner's own `score_class` / `evaluate_class` per class.
+Scores are per-class and independent, and they match the single-process 14 December run
+exactly.
+
 ### AI-authorship training data generator (step 3, started 9 December)
 
 `benchmark/generators/ai_solutions.py` builds labelled AI-vs-human Python for the AI

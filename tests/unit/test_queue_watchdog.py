@@ -153,7 +153,12 @@ class TestAlertDelivery:
             )
             return FakeResponse(status)
 
-        monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+        from src.backend.application.services import job_notifications
+
+        monkeypatch.setattr(job_notifications, "open_without_redirects", fake_urlopen)
+        monkeypatch.setattr(
+            job_notifications, "_resolves_to_public_hosts", lambda url: True
+        )
         return captured
 
     def test_alerts_once_then_recovers(self, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -246,3 +251,22 @@ class TestAlertDelivery:
         assert len(to_mine) == 1
         assert mine in to_mine[0]["body"] and theirs not in to_mine[0]["body"]
         assert "tenant_id" not in to_mine[0]["body"]
+
+
+def test_an_alert_host_resolving_to_a_private_address_is_not_called(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The saved URL was validated, but its name can still resolve to a private address."""
+    from src.backend.application.services import job_notifications
+
+    called: list = []
+    monkeypatch.setattr(
+        job_notifications, "open_without_redirects", lambda *a, **k: called.append(a)
+    )
+    monkeypatch.setattr(
+        "socket.getaddrinfo",
+        lambda *a, **k: [(None, None, None, None, ("10.1.2.3", 0))],
+    )
+
+    assert watchdog._post_alert("https://hooks.example.com/stuck", {"event": "x"}) is False
+    assert called == []

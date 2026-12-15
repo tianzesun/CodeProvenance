@@ -367,7 +367,7 @@ export default function AnalyticsPage() {
                 detail={
                   hasTrend
                     ? `${highPriority !== undefined ? `${pluralize(highPriority, 'high-priority case')} · ` : ''}vs prior term`
-                    : 'No prior term to compare yet'
+                    : 'Needs a prior term with high-priority cases'
                 }
                 icon={TrendingUp}
                 tone="amber"

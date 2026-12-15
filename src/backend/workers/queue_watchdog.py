@@ -203,6 +203,13 @@ def _post_alert(url: str, payload: dict[str, Any]) -> bool:
     Returns:
         ``True`` on HTTP 2xx, ``False`` otherwise (logged, never raised).
     """
+    from src.backend.application.services import job_notifications
+
+    # Checked at send time as the job webhook does: the saved URL was validated, but the
+    # name can resolve to a private address, and a redirect can point anywhere.
+    if not job_notifications._resolves_to_public_hosts(url):
+        logger.warning("Queue alert skipped: the host does not resolve to a public address")
+        return False
     try:
         data = json.dumps(payload).encode("utf-8")
         request = urllib.request.Request(
@@ -214,7 +221,9 @@ def _post_alert(url: str, payload: dict[str, Any]) -> bool:
             },
             method="POST",
         )
-        with urllib.request.urlopen(request, timeout=ALERT_TIMEOUT_SECONDS) as response:
+        with job_notifications.open_without_redirects(
+            request, timeout=ALERT_TIMEOUT_SECONDS
+        ) as response:
             ok = 200 <= int(getattr(response, "status", 200)) < 300
     except Exception as exc:
         logger.warning("Queue alert POST failed: %s", exc)

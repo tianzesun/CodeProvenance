@@ -768,3 +768,18 @@ def test_linked_pair_buckets_do_not_claim_a_history() -> None:
     for text in texts:
         for claim in ("Prior warning", "Repeat pattern", "prior-warning", "repeat-pattern"):
             assert claim not in text
+
+
+def test_analytics_trend_change_is_relative_to_the_prior_terms_high_cases() -> None:
+    """The prior term's medium count (or 1) stood in when it had no high-priority cases."""
+    from src.backend.api.server import _analytics_trend_change
+
+    def term(label: str, high: int, medium: int) -> dict:
+        return {"semester": label, "high": high, "medium": medium}
+
+    assert _analytics_trend_change([term("Fall 2026", 4, 0)]) is None
+    assert _analytics_trend_change([term("Winter 2026", 2, 9), term("Fall 2026", 3, 0)]) == 50
+    assert _analytics_trend_change([term("Winter 2026", 4, 1), term("Fall 2026", 1, 0)]) == -75
+    # A change from zero has no percentage: it read "+300%", or 3/5 = "+60%" with 5 medium.
+    assert _analytics_trend_change([term("Winter 2026", 0, 0), term("Fall 2026", 3, 0)]) is None
+    assert _analytics_trend_change([term("Winter 2026", 0, 5), term("Fall 2026", 3, 0)]) is None

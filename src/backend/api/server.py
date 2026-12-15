@@ -9022,6 +9022,21 @@ def _analytics_month_label(value: datetime | None) -> str:
     return value.strftime("%b %Y")
 
 
+def _analytics_trend_change(terms: list[dict[str, Any]]) -> int | None:
+    """Percent change in high-priority cases from the second-last term to the last.
+
+    None with fewer than two terms, or when the earlier term had no high-priority
+    cases: a change from zero has no percentage. The earlier term's medium count (or
+    1) used to stand in, so 0 -> 3 high-priority cases read "+300%".
+    """
+    if len(terms) < 2:
+        return None
+    prev, curr = terms[-2], terms[-1]
+    if not prev["high"]:
+        return None
+    return round(((curr["high"] - prev["high"]) / prev["high"]) * 100)
+
+
 @app.get("/api/analytics/overview")
 async def get_analytics_overview(request: Request) -> dict[str, Any]:
     """
@@ -9181,11 +9196,7 @@ async def get_analytics_overview(request: Request) -> dict[str, Any]:
         )
 
         sorted_terms = [b for b in semester_risk if b["semester"] != "—"]
-        trend_change = None
-        if len(sorted_terms) >= 2:
-            prev, curr = sorted_terms[-2], sorted_terms[-1]
-            base = prev["high"] or (prev["medium"] or 1)
-            trend_change = round(((curr["high"] - prev["high"]) / base) * 100)
+        trend_change = _analytics_trend_change(sorted_terms)
 
         insights = [
             {
@@ -9203,7 +9214,10 @@ async def get_analytics_overview(request: Request) -> dict[str, Any]:
                     f"with {trend_change}% change vs the prior term and {len(sorted_terms)} recorded term(s)."
                     if trend_change is not None
                     else (
-                        f"Currently {len(sorted_terms) or 0} recorded term(s); "
+                        "The prior term had no high-priority cases, so there is no "
+                        "percentage change to report."
+                        if len(sorted_terms) >= 2
+                        else f"Currently {len(sorted_terms) or 0} recorded term(s); "
                         "a second term is needed to measure the high-priority trend."
                     )
                 ),
