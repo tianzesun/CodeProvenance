@@ -63,9 +63,11 @@ type JobRow = {
 
 // ── Constants ─────────────────────────────────────────────────────────────────
 
-// One definition of the tiers. These cut-offs were repeated in six places.
-const HIGH_THRESHOLD = 0.75;
-const MEDIUM_THRESHOLD = 0.45;
+// One definition of the tiers. These cut-offs were repeated in six places. They are the pair
+// bands' cut-offs (High 65%, Review 35%; engines/similarity/fp_baseline.py): at 75%/45% a check
+// whose top pair was High on its results page was listed here as Medium.
+const HIGH_THRESHOLD = 0.65;
+const MEDIUM_THRESHOLD = 0.35;
 const PAGE_STEP = 25;
 
 const FILTERS = ['All', 'High Risk', 'Medium', 'Low', 'Unreviewed'] as const;
@@ -182,8 +184,8 @@ function buildJobRow(j: RawJob): Omit<JobRow, 'rank'> {
   for (const r of results) {
     const level = String(r.risk_level || '').toUpperCase();
     const score = Number(r.score) || 0;
-    // NOTE: "high-risk pairs" counts by the engine's risk_level, while the tier badge uses
-    // the score cut-offs above, so the two can occasionally disagree.
+    // "High-risk pairs" counts by the engine's risk_level; the tier badge uses the same
+    // cut-offs on the top score, so a check with a High pair is in the High tier.
     if (level === 'CRITICAL' || level === 'HIGH') high += 1;
     if (score > scoreMax) scoreMax = score;
   }
