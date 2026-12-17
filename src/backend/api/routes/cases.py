@@ -203,7 +203,11 @@ def _case_detail(case_data: dict) -> dict:
     case_obj = case_data.get("case")
     return {
         "case": _serialize_case(case_obj) if isinstance(case_obj, Case) else case_obj,
-        "result_ids": [str(rid) for rid in case_data.get("result_ids", [])],
+        # Each pair once: links stored twice before linking was idempotent
+        # made "Linked results" count one pair twice.
+        "result_ids": list(
+            dict.fromkeys(str(rid) for rid in case_data.get("result_ids", []))
+        ),
         "comments": [
             _serialize_comment(c) if isinstance(c, CaseComment) else c
             for c in case_data.get("comments", [])
@@ -442,7 +446,9 @@ def _visible_linked_results(
                 }
             )
     visible.sort(key=lambda item: item["score"], reverse=True)
-    return visible, len(result_ids) - len(visible)
+    # Counted from the rows found, not the links: a pair linked twice is one pair,
+    # and a link whose result no longer exists is not behind anyone's analysis.
+    return visible, len(rows) - len(visible)
 
 
 # A pair this similar opens as a HIGH priority case; below it, MEDIUM.
