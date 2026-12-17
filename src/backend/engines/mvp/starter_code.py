@@ -140,7 +140,13 @@ class StarterCodeRemover:
     def remove(self, source: str) -> StarterRemovalResult:
         """Remove the lines that are starter code."""
         text = source or ""
-        lines = text.splitlines()
+        # Split at "\n" only, as the tokenizer numbers lines. ``splitlines`` also
+        # breaks at form feeds and U+2028, which shifted every later line by one:
+        # the line before a handout block was deleted and its last line kept.
+        lines = text.split("\n")
+        if lines[-1] == "":
+            lines.pop()
+        lines = [line.removesuffix("\r") for line in lines]
         if not lines:
             return StarterRemovalResult("", 0, 0, 0.0, 0, ())
 

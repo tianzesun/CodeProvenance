@@ -81,3 +81,33 @@ def test_service_strips_shared_code_only_when_enabled() -> None:
         return max(result.score for result in results)
 
     assert top_score(True) < top_score(False)
+
+
+def test_a_form_feed_or_line_separator_does_not_shift_the_removed_lines() -> None:
+    """Removed lines are counted at ``\\n`` only, as the tokenizer numbers them.
+
+    ``str.splitlines`` also breaks at a form feed (a page break some editors write)
+    and at U+2028, so every line after one was off by one: the line before the
+    handout was deleted and the handout's last line was kept.
+    """
+    starter = (
+        "def read_input():\n    data = input().split()\n"
+        "    return [int(x) for x in data]\n"
+    )
+    own = "def solve(nums):\n    best = nums[0]\n    return best\n"
+    remover = StarterCodeRemover([starter])
+    for oddity in ("\x0c", "# page break"):
+        result = remover.remove(oddity + "\nkeep = 1\n" + starter + own)
+
+        assert "keep = 1" in result.filtered_source
+        assert "return [int(x) for x in data]" not in result.filtered_source
+        assert "best = nums[0]" in result.filtered_source
+
+
+def test_line_endings_are_unchanged_by_removal() -> None:
+    """CRLF files and a trailing newline give the same filtered text as before."""
+    remover = StarterCodeRemover(["def f():\n    a = 1\n    b = 2\n    return a + b\n"])
+    source = "x = 1\r\ny = 2\r\n\r\n"
+
+    assert remover.remove(source).filtered_source == "x = 1\ny = 2\n"
+    assert remover.remove("").filtered_source == ""
