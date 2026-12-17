@@ -324,6 +324,30 @@ def test_a_case_lists_its_linked_pairs_for_the_evidence_panel(client, seeded) ->
     assert detail["hidden_results"] == 0
 
 
+def test_a_duplicate_link_is_not_counted_as_a_withheld_pair(client, seeded) -> None:
+    """Links stored twice before linking was idempotent are one pair, not a hidden one.
+
+    The case page told the case's own professor that a pair sat in an analysis they
+    could not open, and to ask its owner to share it, when the pair was already listed.
+    """
+    case_id = _open_pair(client, seeded["job_mine"]).json()["case"]["id"]
+    with SessionLocal() as db:
+        db.add(
+            CaseResultLink(
+                id=uuid.uuid4(),
+                case_id=case_id,
+                similarity_result_id=seeded["result_mine"],
+                created_at=datetime.utcnow(),
+            )
+        )
+        db.commit()
+
+    detail = client.get(f"/api/cases/{case_id}").json()
+    assert [r["result_id"] for r in detail["results"]] == [seeded["result_mine"]]
+    assert detail["result_ids"] == [seeded["result_mine"]]
+    assert detail["hidden_results"] == 0
+
+
 def test_a_shared_case_hides_pairs_from_an_analysis_the_viewer_cannot_open(
     client, seeded, monkeypatch
 ) -> None:
