@@ -54,6 +54,19 @@ SLASH_COMMENT_SUFFIXES = (
 )
 
 
+def source_lines(code: str) -> list[str]:
+    """Lines of ``code`` split at ``\n`` only, as the results page numbers them.
+
+    ``str.splitlines`` also breaks at form feeds and U+2028, so a file containing
+    one had every later match reported a line too far down. A trailing newline and
+    CRLF endings give the same lines ``splitlines`` did.
+    """
+    lines = code.split("\n")
+    if lines[-1] == "":
+        lines.pop()
+    return [line.removesuffix("\r") for line in lines]
+
+
 def uses_slash_comments(filename: str | None) -> bool:
     """True when ``filename`` is a language whose line comments start with ``//``."""
     return bool(filename) and str(filename).lower().endswith(SLASH_COMMENT_SUFFIXES)
@@ -245,8 +258,8 @@ class CodeHighlighter:
         The file names, when given, decide whether trailing ``//`` comments are
         cut (C-family files); ``#`` comments are always cut.
         """
-        lines_a = [line.rstrip() for line in code_a.splitlines()]
-        lines_b = [line.rstrip() for line in code_b.splitlines()]
+        lines_a = [line.rstrip() for line in source_lines(code_a)]
+        lines_b = [line.rstrip() for line in source_lines(code_b)]
         truncated = len(lines_a) > MAX_MATCH_LINES or len(lines_b) > MAX_MATCH_LINES
         lines_a, lines_b = lines_a[:MAX_MATCH_LINES], lines_b[:MAX_MATCH_LINES]
 
@@ -337,8 +350,8 @@ class CodeHighlighter:
         """
         result = self.find_matching_segments(code_a, code_b)
 
-        lines_a = code_a.splitlines()
-        lines_b = code_b.splitlines()
+        lines_a = source_lines(code_a)
+        lines_b = source_lines(code_b)
 
         matched_a = [False] * len(lines_a)
         matched_b = [False] * len(lines_b)

@@ -120,3 +120,28 @@ def test_a_starter_file_saved_with_a_bom_is_still_removed() -> None:
     starter = "import sys\n\ndef read_input():\n    return sys.stdin.read().split()\n"
     service = BatchDetectionService(starter_sources=["﻿" + starter])
     assert service.starter_sources == [starter]
+
+
+def test_line_numbers_count_newlines_only_like_the_results_page() -> None:
+    """A form feed or U+2028 inside a line must not shift the reported lines.
+
+    The results page cuts the matched region out of the source with
+    ``split('\\n')``; ``str.splitlines`` also breaks at those characters, so every
+    match after one pointed one line too far down and showed the wrong code.
+    """
+    body = (
+        "def total(values):\n"
+        "    result = 0\n"
+        "    for value in values:\n"
+        "        result += value\n"
+        "    return result\n"
+    )
+    for oddity in ("\x0c", "note = 'a b'"):
+        code_a = oddity + "\n" + body
+        result = CodeHighlighter(min_match_length=4).find_matching_segments(code_a, body)
+
+        assert result.segments
+        segment = result.segments[0]
+        shown = code_a.split("\n")[segment.start_line_a - 1 : segment.end_line_a]
+        assert shown[0] == "def total(values):"
+        assert shown[-1] == "    return result"
