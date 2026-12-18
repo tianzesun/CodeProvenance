@@ -6956,7 +6956,7 @@ async def import_users(request: Request) -> dict[str, Any]:
     is returned once in the per-row report.
     """
     current_user = _require_current_user(request, admin_only=True)
-    payload = await request.json()
+    payload = await _read_json_object(request)
     if not isinstance(payload, dict):
         raise HTTPException(status_code=400, detail="Invalid import payload")
 
@@ -7195,7 +7195,7 @@ async def admin_list_courses_with_instructors(request: Request) -> dict[str, Any
 async def admin_assign_instructor_to_course(request: Request):
     """Assign a user as instructor to a course."""
     _require_current_user(request, admin_only=True)
-    data = await request.json()
+    data = await _read_json_object(request)
 
     course_id = data.get("course_id")
     user_id = data.get("user_id")
@@ -7241,7 +7241,7 @@ async def admin_assign_instructor_to_course(request: Request):
 async def admin_remove_instructor_from_course(request: Request):
     """Remove an instructor assignment from a course."""
     _require_current_user(request, admin_only=True)
-    data = await request.json()
+    data = await _read_json_object(request)
 
     course_id = data.get("course_id")
     user_id = data.get("user_id")
@@ -10984,7 +10984,7 @@ async def update_job_review(job_id: str, request: Request):
     _require_non_guest(request)
     job = _require_job_access(job_id, request)
 
-    payload = await request.json()
+    payload = await _read_json_object(request)
     if not isinstance(payload, dict):
         raise HTTPException(status_code=400, detail="Invalid review payload")
 
@@ -18388,7 +18388,7 @@ async def suggest_assignment_mode(request: Request) -> dict[str, Any]:
     _require_current_user(request)
     from src.backend.engines.scoring.assignment_modes import recommend_assignment_mode
 
-    payload = await request.json()
+    payload = await _read_json_object(request)
     if not isinstance(payload, dict):
         raise HTTPException(status_code=400, detail="Invalid suggestion payload")
 
@@ -18736,7 +18736,7 @@ async def test_ai_provider_connection(request: Request) -> dict[str, Any]:
     _require_current_user(request, admin_only=True)
     from src.backend.integrations.llm_provider import test_provider_connection
 
-    payload = await request.json()
+    payload = await _read_json_object(request)
     if not isinstance(payload, dict):
         raise HTTPException(status_code=400, detail="Invalid test payload")
     from src.backend.integrations.provider_catalog import get_provider_spec
@@ -18824,7 +18824,7 @@ async def analyze_evidence_summary(request: Request) -> dict[str, Any]:
     _require_current_user(request)
     from src.backend.integrations.llm_provider import summarize_pair_evidence
 
-    payload = await request.json()
+    payload = await _read_json_object(request)
     if not isinstance(payload, dict):
         raise HTTPException(status_code=400, detail="Invalid summary payload")
     code_a = str(payload.get("code_a") or "")
@@ -18873,7 +18873,7 @@ async def test_email_delivery(request: Request) -> dict[str, Any]:
     current_user = _require_current_user(request, admin_only=True)
     from src.backend.infrastructure.email_service import EmailService
 
-    payload = await request.json()
+    payload = await _read_json_object(request)
     if not isinstance(payload, dict):
         raise HTTPException(status_code=400, detail="Invalid test payload")
 
@@ -19163,7 +19163,7 @@ async def attach_weight_governance_evidence(request: Request) -> dict[str, Any]:
         evaluate_weight_change_governance,
     )
 
-    payload = await request.json()
+    payload = await _read_json_object(request)
     if not isinstance(payload, dict):
         raise HTTPException(status_code=400, detail="Invalid evidence payload")
     evidence: dict[str, Any] = {
