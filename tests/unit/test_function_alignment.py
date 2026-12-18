@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from src.backend.engines.similarity import function_alignment as fa
 
 # The copied algorithm: two passes taking a running minimum (ConPlag's "air conditioners").
@@ -424,3 +426,28 @@ def test_functions_callable_from_other_files_are_kept() -> None:
         "if __name__ == '__main__':\n    print(area(2, 3))\n"
     )
     assert len(fa.function_tokens(py_code, "python") or []) == 1
+
+
+def test_small_pairs_are_blended_toward_the_fallback() -> None:
+    """Two short scripts that align fully lean on the fallback in proportion to their size."""
+    a = "total = 0\nfor x in range(10):\n    if x % 2 == 0:\n        total += x * x\nprint(total)\n"
+    b = "s = 0\nfor v in range(10):\n    if v % 2 == 0:\n        s += v * v\nprint(s)\n"
+    units = fa.comparable_units(a, "python")
+    assert units is not None
+    size = sum(len(u) for u in units)
+    assert size < fa.SIZE_BLEND_TOKENS
+    blended = fa.function_alignment(a, b, "python", fallback=0.2)
+    weight = size / fa.SIZE_BLEND_TOKENS
+    assert blended == pytest.approx(weight * 1.0 + (1 - weight) * 0.2)
+
+
+def test_large_pairs_and_calls_without_a_fallback_are_not_blended() -> None:
+    assert fa.function_alignment(ORIGINAL, ORIGINAL, "java", fallback=0.0) == 1.0
+    a = "total = 0\nfor x in range(10):\n    total += x\nprint(total)\n"
+    assert fa.function_alignment(a, a, "python") == 1.0
+
+
+def test_blend_weight_reaches_the_score_at_the_threshold() -> None:
+    assert fa.blend_small(0.9, fa.SIZE_BLEND_TOKENS, 0.1) == 0.9
+    assert fa.blend_small(0.9, 0, 0.1) == pytest.approx(0.1)
+    assert fa.blend_small(0.9, fa.SIZE_BLEND_TOKENS // 2, None) == 0.9
