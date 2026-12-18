@@ -15558,13 +15558,23 @@ def _job_in_scope(job: dict[str, Any], scope: sharing.AccessScope) -> bool:
 
 
 @functools.lru_cache(maxsize=4096)
+def _lookup_assignment_course_id(assignment_id: str) -> str | None:
+    """Course of an assignment (assignments never move between courses).
+
+    A database error propagates, so it is not cached: a cached None after one
+    dropped connection hid the assignment's analyses from its course's other
+    instructors until the server restarted.
+    """
+    with SessionLocal() as db:
+        return academic_access.course_id_for_assignment(db, assignment_id)
+
+
 def _assignment_course_id(assignment_id: str | None) -> str | None:
-    """Course of an assignment (assignments never move between courses)."""
+    """Course of an assignment, or None when unknown or the lookup failed."""
     if not assignment_id:
         return None
     try:
-        with SessionLocal() as db:
-            return academic_access.course_id_for_assignment(db, str(assignment_id))
+        return _lookup_assignment_course_id(str(assignment_id))
     except SQLAlchemyError:
         logger.warning("Could not resolve course for assignment %s", assignment_id)
         return None
