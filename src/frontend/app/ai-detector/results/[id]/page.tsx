@@ -633,7 +633,9 @@ export default function AIDetectorReportPage() {
   const shownSubmissions = useMemo(() => {
     const q = query.trim().toLowerCase();
     const list = allSubmissions.filter((s) => {
-      if (bandFilter !== 'all' && bandOf(s._prob) !== bandFilter) return false;
+      // An unscored file (too short, or failed) carries a placeholder 0: it is in no band,
+      // so it no longer lists under "Low" as if it had been checked and cleared.
+      if (bandFilter !== 'all' && (s.error || bandOf(s._prob) !== bandFilter)) return false;
       if (q && !String(s.name || '').toLowerCase().includes(q)) return false;
       return true;
     });
