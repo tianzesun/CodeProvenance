@@ -129,6 +129,17 @@ class TestStuckScan:
         assert old_running in ids
         assert young_running not in ids
 
+    def test_fresh_jobs_do_not_crowd_out_a_stuck_one(self) -> None:
+        """The scan took the newest rows first, so jobs that piled up behind a dead
+        worker filled the limit and the job stuck longest was never reported."""
+        with SessionLocal() as db:
+            tenant = _make_tenant(db, "crowd")
+            stuck_id = _make_job(db, tenant.id, "queued", "cs", timedelta(hours=2))
+            for index in range(3):
+                _make_job(db, tenant.id, "queued", f"cf{index}")
+        ids = {job["id"] for job in watchdog._stuck_jobs(limit=2)}
+        assert stuck_id in ids
+
     def test_scan_never_raises(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Test that a database outage yields [], not an exception."""
         from src.backend.config import database as database_module
