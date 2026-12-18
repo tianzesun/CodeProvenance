@@ -27,6 +27,8 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
 
+from src.backend.engines.similarity.code_matching import source_lines
+
 logger = logging.getLogger(__name__)
 
 # ============================================================
@@ -633,8 +635,10 @@ class IntegrityAssessmentReportGenerator:
                     if isinstance(v, (int, float))
                 },
             )
-            code_a = str(pair.get("code_a") or "").splitlines()
-            code_b = str(pair.get("code_b") or "").splitlines()
+            # Numbered at "\n" only, as the matcher numbers blocks: splitlines also
+            # breaks at form feeds, which printed the code above the match.
+            code_a = source_lines(str(pair.get("code_a") or ""))
+            code_b = source_lines(str(pair.get("code_b") or ""))
             # Engine sub-scores from features dict
             features = pair.get("features", {})
             for engine, value in features.items():

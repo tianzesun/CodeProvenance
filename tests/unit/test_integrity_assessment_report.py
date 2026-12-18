@@ -184,3 +184,22 @@ def test_signal_breakdown_names_the_file_it_belongs_to() -> None:
 
     breakdown = page[page.index("Signal Breakdown") :]
     assert breakdown.index(">a.py<") < breakdown.index("Perplexity")
+
+
+def test_appendix_numbers_lines_at_newlines_only_like_the_matcher() -> None:
+    """A form feed in a file must not shift the code printed for a matched block.
+
+    The matcher numbers lines at ``\\n`` only; the appendix cut the block out with
+    ``str.splitlines``, which also breaks at form feeds, so it printed the line
+    above the match.
+    """
+    code_a = "# header\x0c page two\nx = 1\ndef total(xs):\n    return sum(xs)\n"
+    job = _job()
+    pair = job["results"][0]
+    pair["code_a"] = code_a
+    pair["matching_blocks"] = [
+        {"lines_a": "3-4", "lines_b": "1-2", "similarity": 0.9, "clone_type": "Type 2"}
+    ]
+    report = IntegrityAssessmentReportGenerator().generate_from_job(job)
+    block = report.pair_results[0].matched_blocks[0]
+    assert block.lines_a == "def total(xs):\n    return sum(xs)"
