@@ -505,6 +505,52 @@ classes in five processes by calling the runner's own `score_class` / `evaluate_
 Scores are per-class and independent, and they match the single-process 14 December run
 exactly.
 
+### 1.7 Python false flags bisected (18 December): function alignment
+
+The § 1.6 rise in innocent Python pairs flagged comes from the **first promotion**
+(function alignment, `nonneg9`, merge `e7c8106c`). The nightly fixes and the reachability
+promotion do not cause it. Every point scored the same § 1.3 corpus (seed 17; 112 innocent
+pairs, 75 copies) with the model committed at that point:
+
+| Point | Commit | Innocent ≥0.35 | Innocent ≥0.65 |
+| --- | --- | ---: | ---: |
+| 8 December model | `76f7f9d3` | 14 (12.5%) | 4 (3.6%) |
+| Before promotion 1, every nightly fix to 13 December | `9d7734f8` | 14 (12.5%) | 4 (3.6%) |
+| Promotion 1: function alignment, `nonneg9` | `e7c8106c` | **23 (20.5%)** | **7 (6.2%)** |
+| Promotion 2: reachable functions | `4a1da3de` | 24 (21.4%) | 7 (6.2%) |
+| `main`, 18 December | `6fd5c258` | 24 (21.4%) | 7 (6.2%) |
+
+Copies were caught 100% at both bands at every point. The first and last rows match
+`copies_20261208/shipped` and `CLASS_EVAL_20261215_004047`.
+
+- **Step 1 → 2 changed nothing.** Not one innocent pair changed score.
+- **At promotion 1, 14 innocent pairs crossed a band:** 9 into review and 5 into high.
+  None moved the other way into review, and 2 dropped out of high.
+  - On every pair, the other features have the same values before and after, so the change
+    is the new input and the refit.
+  - On the 14 pairs, `function_alignment` adds +4.13 to the logit on average.
+    `structural_containment` (−0.81, weight 4.63 → 2.45) and the lower intercept offset part
+    of it.
+- **The flagged pairs are tiny independent solutions.** They are 10–29 lines, mostly one
+  function, with alignment 0.74–0.91. Placeholders erase the names and values, so two short
+  solutions to the same task align almost token for token.
+  - Alignment medians: copies 1.00, innocent pairs 0.51. 12 of the 112 innocent pairs score
+    ≥0.8.
+  - 9 of the 14 pairs are from problem `00000016`, where the median file is 13 lines.
+- **Promotion 2** moved one pair across 0.35, by 0.008.
+
+Caveats: the corpus is generated from PROGpedia, not U of T students. It is 7 clustered
+problems, so intervals are wide. Confirm on the labelled pilot holdout before a band or model
+decision.
+
+Candidate fix, not yet measured: below a size floor, don't let alignment speak, and fall back to
+structural containment. This works like the existing 20-token floor for single functions.
+Retrain, then measure ConPlag and this corpus together.
+
+Reproduce: generate the corpus (`benchmark.generators.classroom_copies`, defaults), then run
+`class_evaluation_runner --datasets progpedia_copies_python` in a worktree at each commit, with
+the corpus linked into its `data/datasets`.
+
 ### AI-authorship training data generator (step 3, started 9 December)
 
 `benchmark/generators/ai_solutions.py` builds labelled AI-vs-human Python for the AI
