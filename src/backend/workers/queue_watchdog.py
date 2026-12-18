@@ -28,7 +28,7 @@ import logging
 import threading
 import time
 import urllib.request
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -126,6 +126,12 @@ def _stuck_jobs(
             rows = (
                 db.query(Job)
                 .filter(Job.status.in_(["queued", "processing"]))
+                # Too young to be stuck: left out before the limit, or jobs that
+                # piled up behind a dead worker crowd out the one stuck longest.
+                .filter(
+                    Job.created_at
+                    <= now - timedelta(minutes=min(queued_minutes, processing_minutes))
+                )
                 .order_by(Job.created_at.desc())
                 .limit(limit)
                 .all()
