@@ -54,14 +54,6 @@ MAX_FILE_TOKENS = 200_000
 #: an algorithm's shape; longer literals are replaced by a placeholder.
 MAX_KEPT_INTEGER_DIGITS = 2
 
-#: Below this many compared tokens on the smaller side, alignment is blended toward the
-#: caller's fallback (structural containment) in proportion to size. Placeholders erase
-#: names and values, so two short independent solutions to one task align almost token for
-#: token: on generated short-Python classes, 12 of 112 innocent pairs aligned at >=0.8, and 2
-#: did after blending, with copies unchanged. ConPlag pairs are all above it.
-#: BENCHMARK_WORK.md § 1.7.
-SIZE_BLEND_TOKENS = 150
-
 _FUNCTION_TYPES = frozenset(
     {
         "function_definition",  # Python, C, C++
@@ -340,32 +332,18 @@ def align_units(
     return sum(_best_ratio(u, other) * len(u) for u in side) / total
 
 
-def blend_small(score: float, smaller_tokens: int, fallback: float | None) -> float:
-    """Blend ``score`` toward ``fallback`` when the smaller side is under ``SIZE_BLEND_TOKENS``.
-
-    The weight on ``score`` is ``smaller_tokens / SIZE_BLEND_TOKENS``, capped at 1, so the
-    blend fades out smoothly. Without a fallback the score is returned unchanged.
-    """
-    if fallback is None or smaller_tokens >= SIZE_BLEND_TOKENS:
-        return score
-    weight = smaller_tokens / SIZE_BLEND_TOKENS
-    return weight * score + (1.0 - weight) * fallback
-
-
 def function_alignment(
     code_a: str,
     code_b: str,
     language: str | None,
     removed_a: frozenset[int] = frozenset(),
     removed_b: frozenset[int] = frozenset(),
-    fallback: float | None = None,
 ) -> float | None:
     """Function alignment of two files in one language, or None without a parser.
 
     ``removed_a`` / ``removed_b`` are the 1-based line numbers of each file's class-shared
     or starter code; pass the original source with them, not the source with those lines
-    deleted. With ``fallback`` (the pair's structural containment), small pairs are blended
-    toward it (see ``blend_small``).
+    deleted.
     """
     if not language:
         return None
@@ -375,5 +353,4 @@ def function_alignment(
     units_b = comparable_units(code_b, language, removed_b)
     if units_b is None:
         return None
-    smaller = min(sum(len(u) for u in units_a), sum(len(u) for u in units_b))
-    return blend_small(align_units(units_a, units_b), smaller, fallback)
+    return align_units(units_a, units_b)

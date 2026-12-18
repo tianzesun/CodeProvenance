@@ -543,9 +543,39 @@ Caveats: the corpus is generated from PROGpedia, not U of T students. It is 7 cl
 problems, so intervals are wide. Confirm on the labelled pilot holdout before a band or model
 decision.
 
-Candidate fix, not yet measured: below a size floor, don't let alignment speak, and fall back to
-structural containment. This works like the existing 20-token floor for single functions.
-Retrain, then measure ConPlag and this corpus together.
+**Tried and reverted: blending small pairs toward structural containment (18 December).**
+Below `SIZE_BLEND_TOKENS` compared tokens on the smaller side, alignment was blended toward the
+pair's structural containment, with weight `tokens / SIZE_BLEND_TOKENS` on alignment. PR #98
+merged it without a retrain. The merge was reverted because it fails the "IR-Plag not lower"
+gate (§ 1.4). The code is in `b618e472`.
+
+Full pipeline, shipped model (not retrained). The baseline is `a86b8266`, the commit just before
+the merge. Scored in-sample, because the fold models are not on this host. ConPlag and Kaggle
+were scored at 150 only.
+
+| Threshold | IR-Plag recall ≥0.35 (paired change, 95% CI by class) | IR-Plag AUC change | Python innocent ≥0.35 / ≥0.65 |
+| --- | --- | ---: | --- |
+| none | 82.8% | | 21.4% / 6.2% |
+| 60 | −5.4 pts (−15.4 to +0.0) | −0.023 | 20.5% / 6.2% |
+| 100 | **−9.3 pts (−18.9 to −1.9)** | −0.029 | 13.4% / 5.4% |
+| 150 | **−17.5 pts (−25.0 to −9.8)** | −0.035 | 12.5% / 0.9% |
+
+- **ConPlag at 150 is identical** on all 911 labelled pairs. Even with masking, no ConPlag pair
+  falls under the threshold.
+- **Kaggle at 150:** AUC −0.002 (−0.014 to +0.012). Innocent pairs at ≥0.65 −2.6 pts. Recall
+  at ≥0.35 −2.0 pts.
+- **Copies were caught 100% on the Python corpus at every threshold.**
+- **The trade-off is built in.** IR-Plag's Java classes are hello-world-sized (median 100
+  tokens on the smaller side), so nearly every pair is blended. In files this small, a renamed
+  copy and an independent solution look the same to alignment. Whatever lowers the Python false
+  flags also lowers IR-Plag recall. IR-Plag innocent pairs fall too (−14.3 pts at ≥0.35 at
+  150).
+- **Next:**
+  1. Retrain with the blend, because the refit may rebalance the weights. Gate it on IR-Plag
+     out of fold.
+  2. Otherwise, find a signal that separates tiny copies from tiny independent solutions.
+     The pilot holdout would show which matters more in real classes: short-Python false flags
+     or tiny-file recall.
 
 Reproduce: generate the corpus (`benchmark.generators.classroom_copies`, defaults), then run
 `class_evaluation_runner --datasets progpedia_copies_python` in a worktree at each commit, with

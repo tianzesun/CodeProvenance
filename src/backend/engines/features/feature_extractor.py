@@ -692,7 +692,6 @@ class FeatureExtractor:
 
         The fallback is the pair's structural containment, so a pair in an unparsed
         language reads as "no extra evidence" rather than "nothing in common" (0.0).
-        Small pairs are blended toward it too (``function_alignment.blend_small``).
         With ``sources``, the original files are scored with their removed lines masked.
         """
         from src.backend.engines.similarity import function_alignment as fa
@@ -703,7 +702,7 @@ class FeatureExtractor:
         try:
             language = language_for_filename(filename_a) or language_for_filename(filename_b)
             if sources is None:
-                score = fa.function_alignment(a, b, language, fallback=fallback)
+                score = fa.function_alignment(a, b, language)
             else:
                 score = fa.function_alignment(
                     sources.original_a,
@@ -711,7 +710,6 @@ class FeatureExtractor:
                     language,
                     sources.removed_a,
                     sources.removed_b,
-                    fallback=fallback,
                 )
             return float(fallback if score is None else score)
         except Exception as exc:  # one engine must not fail the pair
