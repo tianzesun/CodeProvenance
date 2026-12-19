@@ -305,7 +305,10 @@ export default function Home() {
       if (requestId !== requestIdRef.current) {
         return;
       }
-      setJobs(sortJobsNewestFirst(res.data.jobs || []));
+      // AI authorship runs share /api/jobs but are not plagiarism checks: they became the
+      // "latest check" with no pairs, counted as awaiting review, and opened the pair results page.
+      const checks = (res.data.jobs || []).filter((job: Job) => job.job_type !== 'ai_detector');
+      setJobs(sortJobsNewestFirst(checks));
       setLoadError(false);
     } catch {
       if (requestId !== requestIdRef.current) {

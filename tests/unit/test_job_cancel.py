@@ -175,6 +175,28 @@ class TestJobQueueEndpoint:
         returned_ids = {job["id"] for job in body["active_jobs"]}
         assert mine <= returned_ids
 
+    def test_queue_lists_only_the_admins_workspace(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A workspace admin's queue view doesn't name another workspace's analyses."""
+        with SessionLocal() as db:
+            own = _make_tenant(db, "queue-own")
+            other = _make_tenant(db, "queue-other")
+            own_tenant_id = str(own.id)
+            mine = _make_job(db, own.id, "queued", "qo")
+            theirs = _make_job(db, other.id, "queued", "qx")
+        monkeypatch.setattr(
+            server,
+            "_authenticate_request",
+            lambda *a, **k: {"id": "admin-1", "role": "admin", "tenant_id": own_tenant_id},
+        )
+        client = TestClient(server.app)
+        response = client.get("/api/jobs/queue?limit=100", cookies=_cookie_jar())
+        assert response.status_code == 200, response.text
+        returned_ids = {job["id"] for job in response.json()["active_jobs"]}
+        assert mine in returned_ids
+        assert theirs not in returned_ids
+
     def test_queue_requires_admin(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Test that professors cannot view the queue."""
         monkeypatch.setattr(server, "_authenticate_request", _fake_professor)
@@ -276,6 +298,30 @@ class TestCancelAllJobsEndpoint:
         assert all(statuses[job_id] == "cancelled" for job_id in mine_active)
         assert statuses[mine_done] == "completed"
         assert statuses[mine_failed] == "failed"
+
+    def test_cancel_all_leaves_another_workspaces_jobs_running(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A workspace admin's cancel-all stops their own jobs, not another workspace's."""
+        with SessionLocal() as db:
+            own = _make_tenant(db, "bulk-own")
+            other = _make_tenant(db, "bulk-other")
+            own_tenant_id = str(own.id)
+            mine = _make_job(db, own.id, "queued", "bo")
+            theirs = _make_job(db, other.id, "processing", "bx")
+        monkeypatch.setattr(
+            server,
+            "_authenticate_request",
+            lambda *a, **k: {"id": "admin-1", "role": "admin", "tenant_id": own_tenant_id},
+        )
+        client = TestClient(server.app)
+        response = client.post("/api/jobs/cancel-all", cookies=_cookie_jar())
+        assert response.status_code == 200, response.text
+        assert mine in response.json()["cancelled"]
+        assert theirs not in response.json()["cancelled"]
+        with SessionLocal() as db:
+            assert db.query(Job).filter(Job.id == mine).first().status == "cancelled"
+            assert db.query(Job).filter(Job.id == theirs).first().status == "processing"
 
     def test_cancel_all_requires_admin(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Test that professors cannot bulk-cancel jobs."""

@@ -42,6 +42,7 @@ type RawJob = {
   summary?: { suspicious_pairs?: number; average_similarity?: number };
   results?: RawResult[];
   review_status?: string;
+  job_type?: string;
 };
 
 type Tier = 'high' | 'medium' | 'low' | 'unscored';
@@ -247,10 +248,10 @@ export default function AssignmentsPage() {
       .then((res) => {
         const data = res.data;
         const raw: RawJob[] = Array.isArray(data) ? data : Array.isArray(data?.jobs) ? data.jobs : [];
-        // Only show completed jobs on this page
+        // Only completed plagiarism checks: AI authorship runs have no pairs to tier.
         setJobs(
           raw
-            .filter((j) => j.status === 'completed')
+            .filter((j) => j.status === 'completed' && j.job_type !== 'ai_detector')
             .map(buildJobRow)
             .sort(compareJobs)
             .map((job, index) => ({ ...job, rank: index + 1 }))
