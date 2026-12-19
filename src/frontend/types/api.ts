@@ -177,6 +177,8 @@ export interface Job {
   submissions?: Record<string, unknown>;
   web_analysis?: WebAnalysis;
   summary?: JobSummary;
+  /** ``ai_detector`` for AI authorship runs; absent for plagiarism checks. */
+  job_type?: string;
 }
 
 export interface PairResult {

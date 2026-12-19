@@ -68,6 +68,7 @@ type RawJob = {
   high_similarity_count?: number;
   review_status?: string;
   persistence_warning?: string;
+  job_type?: string;
 };
 
 const STATUS_TABS: { key: JobStatus; label: string }[] = [
@@ -604,7 +605,9 @@ export default function HistoryPage() {
       const data = response.data;
       const jobsData: RawJob[] = Array.isArray(data) ? data : Array.isArray(data?.jobs) ? data.jobs : [];
 
-      const transformed = jobsData.map((j) => ({
+      // AI authorship runs are listed on the AI detector page; here they read as plagiarism
+      // checks with no pairs and opened the pair results page instead of the AI report.
+      const transformed = jobsData.filter((j) => j.job_type !== 'ai_detector').map((j) => ({
         id: j.id,
         name: j.name || j.assignment_name || 'Unnamed Job',
         status: normalizeStatus(j.status),
