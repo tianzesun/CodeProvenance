@@ -10357,7 +10357,7 @@ async def get_job_queue(request: Request, limit: int = 20):
         newest active jobs with ages. Celery inspection never fails the
         request: broker trouble is reported as ``celery_error``.
     """
-    _require_current_user(request, admin_only=True)
+    user = _require_current_user(request, admin_only=True)
     limit = max(1, min(int(limit or 20), 100))
 
     counts: dict[str, int] = {}
@@ -10407,13 +10407,16 @@ async def get_job_queue(request: Request, limit: int = 20):
     active_jobs: list[dict[str, Any]] = []
     try:
         with SessionLocal() as db:
+            scope = sharing.access_scope(db, user)
             rows = (
                 db.query(Job)
                 .filter(Job.status.in_(["queued", "processing"]))
                 .order_by(Job.created_at.desc())
-                .limit(limit)
                 .all()
             )
+            # Only jobs this admin may open, as everywhere else: the listing named
+            # every organization's running analyses.
+            rows = [r for r in rows if _admin_reaches_job_row(r, user, scope)][:limit]
             now = datetime.now(timezone.utc)
             for row in rows:
                 created = getattr(row, "created_at", None)
@@ -10447,6 +10450,21 @@ async def get_job_queue(request: Request, limit: int = 20):
             "checked_at": datetime.now(timezone.utc).isoformat(),
         }
     )
+
+
+def _admin_reaches_job_row(
+    row: Any, user: dict[str, Any], scope: sharing.AccessScope
+) -> bool:
+    """Whether ``user`` may open the job behind a ``jobs`` row (queue and cancel-all)."""
+    job_id = str(row.id)
+    cached = _jobs.get(job_id) or {}
+    view = {
+        "id": job_id,
+        "tenant_id": str(row.tenant_id) if row.tenant_id else None,
+        "assignment_id": str(row.assignment_id) if row.assignment_id else None,
+        "owner_user_id": cached.get("owner_user_id"),
+    }
+    return _job_is_accessible(view, user, scope)
 
 
 @app.get("/api/job/{job_id}")
@@ -10521,18 +10539,25 @@ async def cancel_all_jobs(request: Request):
     touched. Never fails on a single bad row — per-job problems are
     collected in the response.
     """
-    _require_current_user(request, admin_only=True)
+    user = _require_current_user(request, admin_only=True)
     cancelled: list[str] = []
     skipped: list[dict[str, str]] = []
     try:
         with SessionLocal() as db:
+            scope = sharing.access_scope(db, user)
             rows = (
                 db.query(Job)
                 .filter(Job.status.in_(["queued", "processing"]))
                 .order_by(Job.created_at.desc())
                 .all()
             )
-            targets = [(str(row.id), str(row.status)) for row in rows]
+            # Same reach as the single-job cancel: an admin used to stop every
+            # organization's queued and running analyses with one click.
+            targets = [
+                (str(row.id), str(row.status))
+                for row in rows
+                if _admin_reaches_job_row(row, user, scope)
+            ]
     except Exception:
         logger.warning("Could not list active jobs for cancel-all", exc_info=True)
         raise HTTPException(status_code=500, detail="Could not list active jobs")
