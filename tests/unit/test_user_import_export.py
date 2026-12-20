@@ -224,3 +224,25 @@ class TestUserCsvFormulaEscaping:
         assert rows[0]["full_name"] == "=Alice"
         assert rows[0]["tenant_name"] == "-Team"
 
+
+def test_dry_run_preview_skips_a_repeated_email_like_the_real_import(monkeypatch) -> None:
+    """The preview said both rows "Would be created"; the real import skips the second."""
+    import uuid
+
+    from tests.unit import test_malformed_json_bodies as helper
+
+    monkeypatch.setitem(helper.ADMIN, "email", "admin@example.edu")
+    _client = helper._client
+
+    email = f"dup-{uuid.uuid4().hex[:10]}@example.edu"
+    content = f"email,full_name\n{email},First Person\n{email.upper()},Second Person\n"
+    client = _client(monkeypatch)
+
+    response = client.post(
+        "/api/admin/users/import",
+        json={"content": content, "dry_run": True, "default_password": "Unit-test-pw-123!"},
+    )
+
+    assert response.status_code == 200, response.text
+    statuses = [row["status"] for row in response.json()["results"]]
+    assert statuses == ["preview", "skipped"]

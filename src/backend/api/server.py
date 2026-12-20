@@ -7095,6 +7095,9 @@ async def import_users(request: Request) -> dict[str, Any]:
             if temporary_password:
                 entry["temporary_password"] = temporary_password
 
+            # Counted in a dry run too, or the preview promised to create every
+            # repeat of an email that the real import then skips.
+            existing_emails.add(email)
             if not dry_run:
                 tenant_name = str(row.get("tenant_name") or "").strip()
                 tenant = shared_tenant or _create_tenant(
@@ -7113,7 +7116,6 @@ async def import_users(request: Request) -> dict[str, Any]:
                         ),
                     )
                 )
-                existing_emails.add(email)
 
             results.append(entry)
 
