@@ -188,3 +188,61 @@ class TestRoutesRegistered:
 
         assert "/api/admin/users/export" in paths
         assert "/api/admin/users/import" in paths
+
+
+class TestUserCsvFormulaEscaping:
+    """User-typed names must not run as spreadsheet formulas in the export."""
+
+    def _row(self, full_name: str, tenant_name: str = "CS") -> dict:
+        return {
+            "email": "a@example.edu",
+            "full_name": full_name,
+            "role": "professor",
+            "is_active": True,
+            "tenant_name": tenant_name,
+            "created_at": "",
+            "last_login_at": "",
+        }
+
+    def test_formula_names_are_escaped_in_csv(self) -> None:
+        csv_text = server._users_to_csv([self._row("=HYPERLINK(\"x\")", "+cmd")])
+        data_line = csv_text.splitlines()[1]
+
+        assert "'=HYPERLINK" in data_line
+        assert ",'+cmd," in data_line
+
+    def test_plain_names_are_unchanged(self) -> None:
+        csv_text = server._users_to_csv([self._row("Alice Smith")])
+
+        assert ",Alice Smith," in csv_text.splitlines()[1]
+
+    def test_escaped_export_round_trips_through_import(self) -> None:
+        csv_text = server._users_to_csv([self._row("=Alice", "-Team")])
+        rows, errors = server._parse_user_import_content(csv_text)
+
+        assert errors == []
+        assert rows[0]["full_name"] == "=Alice"
+        assert rows[0]["tenant_name"] == "-Team"
+
+
+def test_dry_run_preview_skips_a_repeated_email_like_the_real_import(monkeypatch) -> None:
+    """The preview said both rows "Would be created"; the real import skips the second."""
+    import uuid
+
+    from tests.unit import test_malformed_json_bodies as helper
+
+    monkeypatch.setitem(helper.ADMIN, "email", "admin@example.edu")
+    _client = helper._client
+
+    email = f"dup-{uuid.uuid4().hex[:10]}@example.edu"
+    content = f"email,full_name\n{email},First Person\n{email.upper()},Second Person\n"
+    client = _client(monkeypatch)
+
+    response = client.post(
+        "/api/admin/users/import",
+        json={"content": content, "dry_run": True, "default_password": "Unit-test-pw-123!"},
+    )
+
+    assert response.status_code == 200, response.text
+    statuses = [row["status"] for row in response.json()["results"]]
+    assert statuses == ["preview", "skipped"]
