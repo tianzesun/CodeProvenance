@@ -6856,7 +6856,20 @@ def _parse_user_import_content(
         reader = csv.DictReader(StringIO(text))
         if not reader.fieldnames:
             return [], ["CSV must include a header row."]
-        raw_rows = [dict(row) for row in reader]
+        # Undo the formula escape the CSV export adds (see ``_users_to_csv``).
+        raw_rows = [
+            {
+                key: (
+                    value[1:]
+                    if isinstance(value, str)
+                    and value.startswith("'")
+                    and value[1:].startswith(_CSV_FORMULA_PREFIXES)
+                    else value
+                )
+                for key, value in row.items()
+            }
+            for row in reader
+        ]
 
     rows: list[dict[str, Any]] = []
     errors: list[str] = []
@@ -6903,13 +6916,25 @@ def _serialize_user_export(users: list[User]) -> list[dict[str, Any]]:
 
 
 def _users_to_csv(rows: list[dict[str, Any]]) -> str:
-    """Render export rows as CSV text with a stable column order."""
+    """Render export rows as CSV text with a stable column order.
+
+    Names and workspace names are typed in by users (self-registration
+    included), so a name such as ``=HYPERLINK(...)`` ran as a formula when an
+    admin opened the export. Text cells are escaped like the report CSV;
+    :func:`_parse_user_import_content` undoes it so a re-import round-trips.
+    """
     buffer = StringIO()
     writer = csv.DictWriter(
         buffer, fieldnames=list(USER_EXPORT_COLUMNS), extrasaction="ignore"
     )
     writer.writeheader()
-    writer.writerows(rows)
+    writer.writerows(
+        {
+            key: _csv_text_cell(value) if isinstance(value, str) else value
+            for key, value in row.items()
+        }
+        for row in rows
+    )
     return buffer.getvalue()
 
 
