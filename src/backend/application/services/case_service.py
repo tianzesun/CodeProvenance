@@ -86,12 +86,19 @@ class CaseService:
         organization_id: uuid.UUID,
         status: str | None = None,
         limit: int = 100,
+        offset: int = 0,
     ) -> list[Case]:
-        """Get cases for an organization, optionally filtered by status."""
+        """Get cases for an organization, newest first, optionally filtered by status.
+
+        The id breaks ties in creation time, so pages read with ``offset`` neither
+        repeat nor skip a case.
+        """
         query = select(Case).where(Case.organization_id == organization_id)
         if status:
             query = query.where(Case.status == status)
-        query = query.order_by(desc(Case.created_at)).limit(limit)
+        query = (
+            query.order_by(desc(Case.created_at), desc(Case.id)).offset(offset).limit(limit)
+        )
         result = self.db.execute(query)
         return list(result.scalars())
 
