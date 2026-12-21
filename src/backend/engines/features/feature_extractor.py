@@ -158,6 +158,16 @@ class AlignmentSources:
     removed_b: frozenset[int]
 
 
+def _ngram_input(code: str, filename: str | None) -> dict[str, str]:
+    """The n-gram engine's input, naming the language only for ``//``-comment files."""
+    from src.backend.engines.similarity.code_scan import SLASH_COMMENT_LANGUAGES
+    from src.backend.engines.similarity.structural_containment import language_for_filename
+
+    language = language_for_filename(filename)
+    if language in SLASH_COMMENT_LANGUAGES:
+        return {"raw": code, "language": language}
+    return {"raw": code}
+
 @dataclass
 class FeatureVector:
     """Similarity scores from each detection engine.
@@ -391,7 +401,7 @@ class FeatureExtractor:
 
         fingerprint = self._run_fingerprint(code_a, code_b)
         embedding = self._run_embedding(code_a, code_b)
-        ngram = self._run_ngram(code_a, code_b)
+        ngram = self._run_ngram(code_a, code_b, filename_a, filename_b)
         winnowing = self._run_winnowing(code_a, code_b)
         string_tiling = self._run_string_tiling(code_a, code_b)
         graph_raw = self._run_graph(code_a, code_b)
@@ -618,13 +628,35 @@ class FeatureExtractor:
 
         return self._compare_with("embedding_api", "_fallback_embedding", api_factory, a, b)
 
-    def _run_ngram(self, a: str, b: str) -> float | None:
+    def _run_ngram(
+        self, a: str, b: str, filename_a: str | None = None, filename_b: str | None = None
+    ) -> float | None:
+        """Score character n-gram overlap with comments dropped.
+
+        With no language the comment style is guessed from the source, and one
+        Python-shaped comment line (``for each value in the list:`` in a block
+        comment) made a Java file keep its ``//`` and ``/* */`` comments, so an
+        exact copy with a different header comment lost n-gram overlap. A file
+        named as a ``//``-comment language is now scanned as one; anything else
+        (Python included) keeps the guess.
+        """
+
         def factory():
             from src.backend.engines.similarity.ngram_similarity import NgramSimilarity
 
             return NgramSimilarity()
 
-        return self._compare_with("ngram", "_ngram_engine", factory, a, b)
+        engine = self._load("ngram", "_ngram_engine", factory)
+        if engine is None:
+            return None
+        try:
+            return self._coerce_score(
+                engine.compare(_ngram_input(a, filename_a), _ngram_input(b, filename_b)),
+                "ngram",
+            )
+        except Exception as exc:
+            logger.debug("ngram engine failed on this pair: %s", exc)
+            return None
 
     def _run_winnowing(self, a: str, b: str) -> float | None:
         def factory():
