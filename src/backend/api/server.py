@@ -104,6 +104,7 @@ from src.backend.application.services.similarity_cohort import (
     annotate_results,
 )
 from src.backend.engines.similarity.fp_baseline import similarity_bands_payload
+from src.backend.engines.similarity.structural_containment import language_for_filename
 from src.backend.config.database import SessionLocal
 from src.backend.infrastructure.institution_membership import (
     DEFAULT_INSTITUTION_NAME,
@@ -2712,6 +2713,22 @@ def _student_folder_depth(paths: list[PathLib]) -> int:
         depth += 1
 
 
+def _student_folder_suffix(paths: list[PathLib], files: dict[PathLib, str]) -> str:
+    """Extension for a student folder's joined submission: its main source language.
+
+    It was the folder's most common extension, so ``Main.java`` beside ``build.sh``
+    and ``run.sh`` became ``alice.sh`` and two headers beside one ``.cpp`` became
+    ``.h``. The name picks the parser for the structural features, so the Java
+    copy lost them and the C++ one was parsed as C. Files with a parser win, and
+    among them the extension holding the most code; ties go to the first file.
+    """
+    parseable = [path for path in paths if language_for_filename(path.name)]
+    weights: Counter[str] = Counter()
+    for path in parseable or paths:
+        weights[path.suffix.lower()] += len(files[path])
+    return weights.most_common(1)[0][0]
+
+
 def _read_files_from_dir(
     directory: PathLib,
     *,
@@ -2780,7 +2797,7 @@ def _read_files_from_dir(
                 content
             )
     for folder, paths in folders.items():
-        suffix = Counter(path.suffix.lower() for path in paths).most_common(1)[0][0]
+        suffix = _student_folder_suffix(paths, files)
         base = "__".join(folder[depth:])
         name, counter = f"{base}{suffix}", 2
         while name in submissions:

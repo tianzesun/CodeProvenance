@@ -373,3 +373,46 @@ def test_job_reads_leave_out_an_unknown_review_hold() -> None:
         {"file_a": "a.py", "file_b": "b.py", "score": 0.5, "review_hold": "<b>x</b>"}
     )
     assert "review_hold" not in result
+
+
+def test_student_folder_is_named_after_its_source_language(tmp_path) -> None:
+    """Helper scripts must not rename a student's Java or C++ folder.
+
+    The folder's name took its most common extension, so ``Main.java`` beside
+    ``build.sh`` and ``run.sh`` became ``alice.sh``, and two headers beside one
+    ``.cpp`` became ``.h``: the structural features then had no parser (Java)
+    or the wrong one (C++) for the student's code.
+    """
+    java = tmp_path / "alice"
+    java.mkdir()
+    (java / "Main.java").write_text(
+        "public class Main {\n    public static void main(String[] a) {\n"
+        "        int total = 0;\n        for (int i = 0; i < 10; i++) total += i;\n"
+        "        System.out.println(total);\n    }\n}\n"
+    )
+    (java / "build.sh").write_text("javac Main.java\n")
+    (java / "run.sh").write_text("java Main input.txt\n")
+
+    cpp = tmp_path / "bob"
+    cpp.mkdir()
+    (cpp / "a.h").write_text("#pragma once\nint area(int w);\n")
+    (cpp / "b.h").write_text("#pragma once\nint perimeter(int w);\n")
+    (cpp / "main.cpp").write_text(
+        "#include <vector>\n#include \"a.h\"\n#include \"b.h\"\n"
+        "class Shape {\npublic:\n    int w;\n    int area() const { return w * w; }\n};\n"
+        "int main() {\n    std::vector<Shape> shapes(3);\n    return shapes[0].area();\n}\n"
+    )
+
+    assert sorted(server._read_files_from_dir(tmp_path)) == ["alice.java", "bob.cpp"]
+
+
+def test_student_folder_without_source_keeps_its_common_extension(tmp_path) -> None:
+    """A folder of only scripts is still named after its files."""
+    folder = tmp_path / "carol"
+    folder.mkdir()
+    (folder / "setup.sh").write_text("echo installing the project\n")
+    (folder / "query.sql").write_text("SELECT name FROM students;\n")
+    (folder / "run.sh").write_text("echo running the project now\n")
+    (tmp_path / "dave.py").write_text(CODE)
+
+    assert sorted(server._read_files_from_dir(tmp_path)) == ["carol.sh", "dave.py"]
