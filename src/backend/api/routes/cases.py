@@ -451,6 +451,9 @@ def _visible_linked_results(
     return visible, len(rows) - len(visible)
 
 
+#: Cases read per query when listing the caller's cases out of the organization's.
+_CASE_SCAN_BATCH = 1000
+
 # A pair this similar opens as a HIGH priority case; below it, MEDIUM.
 HIGH_PRIORITY_SCORE = 0.9
 CASE_TITLE_MAX = 255
@@ -525,17 +528,27 @@ async def list_cases(
     """List the organization's cases the caller may see."""
     service = CaseService(db)
     scope = sharing.access_scope(db, user)
-    # Fetch the organization's cases, then keep the caller's; a small limit
-    # applied before filtering could hide every case they can see.
-    candidates = service.get_cases_by_organization(
-        organization_id=tenant["id"], status=status, limit=1000
-    )
-    courses = sharing.assignment_course_map(db, candidates)
-    cases = [
-        case
-        for case in candidates
-        if sharing.case_in_scope(db, case, user, scope, courses)
-    ][:limit]
+    # Read the organization's cases page by page and keep the caller's until
+    # ``limit`` are found. Filtering one capped page (the newest 1000) hid every
+    # older case of a professor whose colleagues had opened 1000 since, and the
+    # short list didn't trigger the page's "only the first 1,000" notice.
+    cases: list[Case] = []
+    offset = 0
+    while len(cases) < limit:
+        batch = service.get_cases_by_organization(
+            organization_id=tenant["id"],
+            status=status,
+            limit=_CASE_SCAN_BATCH,
+            offset=offset,
+        )
+        courses = sharing.assignment_course_map(db, batch)
+        cases.extend(
+            case for case in batch if sharing.case_in_scope(db, case, user, scope, courses)
+        )
+        if len(batch) < _CASE_SCAN_BATCH:
+            break
+        offset += _CASE_SCAN_BATCH
+    cases = cases[:limit]
     _preload_case_relations(db, cases)
     return [_serialize_case(c) for c in cases]
 
