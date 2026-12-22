@@ -9197,10 +9197,14 @@ async def get_analytics_overview(request: Request) -> dict[str, Any]:
         ]
 
         # ── Linked pairs per case (the payload keys keep their old names) ──
-        link_counts: dict[str, int] = {}
+        # Each pair once: the links table has no unique constraint and holds
+        # duplicates, which made a one-pair case count as "two or more".
+        linked_results: dict[str, set[str]] = {}
         for link in links:
-            key = str(link.case_id)
-            link_counts[key] = link_counts.get(key, 0) + 1
+            linked_results.setdefault(str(link.case_id), set()).add(
+                str(link.similarity_result_id)
+            )
+        link_counts = {key: len(ids) for key, ids in linked_results.items()}
         repeat_buckets = {label: 0 for label in _LINKED_PAIR_BUCKETS}
         for case in cases:
             repeat_buckets[_linked_pair_bucket(link_counts.get(str(case.id), 0))] += 1
