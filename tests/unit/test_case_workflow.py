@@ -348,6 +348,33 @@ def test_a_duplicate_link_is_not_counted_as_a_withheld_pair(client, seeded) -> N
     assert detail["hidden_results"] == 0
 
 
+def test_analytics_does_not_count_a_duplicate_link_as_a_second_pair(
+    client, seeded
+) -> None:
+    """A case linking one pair twice is not a case "linking two or more flagged pairs".
+
+    The links table has no unique constraint, so older rows hold duplicates; the case
+    page counts each pair once, and the analytics overview must agree with it.
+    """
+    case_id = _open_pair(client, seeded["job_mine"]).json()["case"]["id"]
+    with SessionLocal() as db:
+        db.add(
+            CaseResultLink(
+                id=uuid.uuid4(),
+                case_id=case_id,
+                similarity_result_id=seeded["result_mine"],
+                created_at=datetime.utcnow(),
+            )
+        )
+        db.commit()
+
+    overview = client.get("/api/analytics/overview").json()
+    assert overview["summary"]["repeats"] == 0
+    buckets = {row["label"]: row["value"] for row in overview["repeat_offenders"]}
+    assert buckets["0–1 linked pairs"] == 1
+    assert buckets["2–3 linked pairs"] == 0
+
+
 def test_a_shared_case_hides_pairs_from_an_analysis_the_viewer_cannot_open(
     client, seeded, monkeypatch
 ) -> None:
