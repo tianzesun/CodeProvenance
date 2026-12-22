@@ -5123,7 +5123,6 @@ def _get_job(job_id: str) -> dict[str, Any] | None:
         # "processing" forever).
         return cached
     loaded = _load_persisted_job(job_id)
-    loaded = _load_persisted_job(job_id)
     if loaded:
         return loaded
     # DB fallback so results/[id] page can load jobs persisted via ORM (B1)

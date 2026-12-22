@@ -323,3 +323,25 @@ class TestPollNeverOverwritesTheAnalysis:
             assert [p.name for p in folder.iterdir()] == ["job.json"]
         finally:
             _forget(job_id)
+
+
+def test_cold_load_reads_and_rewrites_job_json_once(monkeypatch) -> None:
+    """A job not yet in the cache is loaded from disk once, not twice.
+
+    Each load parses job.json and writes it back, so the duplicated call doubled
+    the disk work of opening any analysis after a restart.
+    """
+    job_id = str(uuid.uuid4())
+    calls: list[str] = []
+
+    def fake_load(requested_id: str, **_kwargs) -> dict:
+        calls.append(requested_id)
+        return {"id": requested_id, "status": "completed"}
+
+    monkeypatch.setattr(server, "_load_persisted_job", fake_load)
+    _forget(job_id)
+    try:
+        assert server._get_job(job_id)["status"] == "completed"
+        assert calls == [job_id]
+    finally:
+        _forget(job_id)
