@@ -15975,7 +15975,9 @@ async def download_report_csv(job_id: str, request: Request):
         )
 
     csv_content = buffer.getvalue()
-    csv_bytes = csv_content.encode("utf-8")
+    # With a byte-order mark, as the app's other CSV downloads: without one,
+    # Excel reads the file in the local code page and garbles accented names.
+    csv_bytes = csv_content.encode("utf-8-sig")
 
     # Cache CSV to disk and track in DB
     csv_path = REPORTS_DIR / job_id / f"report_{job_id}.csv"
@@ -15991,7 +15993,7 @@ async def download_report_csv(job_id: str, request: Request):
 
     return Response(
         content=csv_bytes,
-        media_type="text/csv",
+        media_type="text/csv; charset=utf-8",
         headers={
             "Content-Disposition": f'attachment; filename="integritydesk_report_{job_id}.csv"'
         },
