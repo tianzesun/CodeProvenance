@@ -4101,6 +4101,13 @@ def _coerce_float(value: Any, default: float = 0.0) -> float:
         return default
 
 
+def _source_digests(submissions: dict[str, str]) -> dict[str, dict[str, Any]]:
+    """Full-text hash, line count and size per submission, for the report's provenance."""
+    from src.backend.infrastructure.integrity_assessment_report import source_digest
+
+    return {name: source_digest(text) for name, text in submissions.items()}
+
+
 def _job_report_dir(job_id: str) -> PathLib:
     return REPORTS_DIR / job_id
 
@@ -8799,6 +8806,7 @@ async def detect_ai_generated_code(
         "skipped_files": _skipped_files_summary(skipped),
         # Store first 4 KB of each file for the report code preview
         "submissions": {k: v[:4096] for k, v in submissions.items()},
+        "source_digests": _source_digests(submissions),
     }
     _persist_job(job_id)
     background_tasks.add_task(_finalize_ai_detection_job, job_id, submissions)
@@ -10208,6 +10216,9 @@ async def _run_analysis_in_workspace(
                 "report_json_path": str(json_report_path),
                 "committee_report_path": str(committee_report_path),
                 "submissions": {k: v[:3000] for k, v in submissions.items()},
+                # Hash, lines and size of the full text: the report's Source
+                # Provenance section printed them for the 3000-character preview.
+                "source_digests": _source_digests(submissions),
             }
         )
         # `_set_job_progress` rewrites job.json because the stage changed, so it

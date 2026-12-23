@@ -300,6 +300,24 @@ class HistoricalContext:
         }
 
 
+def source_digest(content: str) -> dict[str, Any]:
+    """SHA-256, line count and UTF-8 size of a submission's full text.
+
+    Stored on the job when it finishes (``source_digests``), because the job keeps
+    only a preview of each file. A final newline does not start another line.
+    """
+    import hashlib
+
+    if not content:
+        return {"sha256": "", "line_count": 0, "file_size": 0}
+    data = content.encode("utf-8")
+    return {
+        "sha256": hashlib.sha256(data).hexdigest(),
+        "line_count": len(content.splitlines()),
+        "file_size": len(data),
+    }
+
+
 @dataclass
 class SourceProvenance:
     """Source file provenance information."""
@@ -584,7 +602,9 @@ class IntegrityAssessmentReportGenerator:
         report.class_context = self._build_class_context(report)
 
         # ── Sources (from submissions + results) ──
-        report.sources = self._build_sources(submissions_raw, results_raw)
+        report.sources = self._build_sources(
+            submissions_raw, results_raw, job_data.get("source_digests")
+        )
 
         # ── Historical (not available in pipeline) ──
         report.historical = HistoricalContext()
@@ -849,10 +869,20 @@ class IntegrityAssessmentReportGenerator:
     # ── Sources (from submissions + results) ──
 
     def _build_sources(
-        self, submissions: dict[str, str], results: list[dict[str, Any]]
+        self,
+        submissions: dict[str, str],
+        results: list[dict[str, Any]],
+        digests: dict[str, dict[str, Any]] | None = None,
     ) -> list[SourceProvenance]:
-        """Build source provenance from submissions dict."""
-        import hashlib
+        """Build source provenance from submissions dict.
+
+        A job keeps only the first few thousand characters of each submission for
+        previews, so the hash, line count and size are taken from ``digests`` (made
+        from the full text when the job finished) when present. Hashing the preview
+        printed a SHA-256 that matched no submitted file, and a line count that
+        stopped about 3000 characters in.
+        """
+        import os
 
         _EXT_MAP = {
             ".py": "Python", ".js": "JavaScript", ".ts": "TypeScript",
@@ -862,19 +892,20 @@ class IntegrityAssessmentReportGenerator:
             ".r": "R", ".m": "MATLAB", ".sh": "Shell", ".sql": "SQL",
             ".html": "HTML", ".css": "CSS", ".json": "JSON", ".yaml": "YAML",
         }
+        digests = digests if isinstance(digests, dict) else {}
         sources = []
         for fname, content in submissions.items():
-            import os
-
             ext = os.path.splitext(fname)[1].lower()
-            sha256 = hashlib.sha256(content.encode("utf-8")).hexdigest() if content else ""
+            digest = digests.get(fname)
+            if not isinstance(digest, dict):
+                digest = source_digest(content)
             sources.append(
                 SourceProvenance(
                     filename=fname,
                     language=_EXT_MAP.get(ext, ext.lstrip(".").upper() if ext else "Unknown"),
-                    line_count=content.count("\n") + 1 if content else 0,
-                    file_size=len(content.encode("utf-8")) if content else 0,
-                    sha256=sha256,
+                    line_count=int(digest.get("line_count") or 0),
+                    file_size=int(digest.get("file_size") or 0),
+                    sha256=str(digest.get("sha256") or ""),
                 )
             )
         return sources
