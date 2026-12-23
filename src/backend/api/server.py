@@ -4101,6 +4101,13 @@ def _coerce_float(value: Any, default: float = 0.0) -> float:
         return default
 
 
+def _source_digests(submissions: dict[str, str]) -> dict[str, dict[str, Any]]:
+    """Full-text hash, line count and size per submission, for the report's provenance."""
+    from src.backend.infrastructure.integrity_assessment_report import source_digest
+
+    return {name: source_digest(text) for name, text in submissions.items()}
+
+
 def _job_report_dir(job_id: str) -> PathLib:
     return REPORTS_DIR / job_id
 
@@ -8699,20 +8706,46 @@ async def detect_ai_generated_code(
 
     uploads = list(files or [])
     skipped: list[dict[str, str]] = []
+    max_file_bytes = settings.MAX_FILE_SIZE_MB * 1024 * 1024
+    max_zip_bytes = 200 * 1024 * 1024  # same cap as /api/upload-zip
+
+    def _reject(message: str) -> JSONResponse:
+        shutil.rmtree(job_dir, ignore_errors=True)
+        return JSONResponse(status_code=400, content={"error": message})
 
     for upload in uploads:
         if not upload.filename:
             continue
         filename = PathLib(upload.filename).name
-        content = await upload.read()
-        target = job_dir / filename
-        target.write_bytes(content)
-        if filename.lower().endswith(".zip"):
-            _extract_zip(target, job_dir, skipped=skipped)
-        elif not _is_code_file(filename):
+        is_zip = filename.lower().endswith(".zip")
+        if not is_zip and not _is_code_file(filename):
             _note_skipped_file(skipped, filename)
+            continue
+        # Same limits as the Plagiarism Checker upload; this route read any size.
+        limit = max_zip_bytes if is_zip else max_file_bytes
+        content = await upload.read(limit + 1)
+        if is_zip and len(content) > max_zip_bytes:
+            return _reject("ZIP file exceeds the 200 MB size limit.")
+        size_error = None if is_zip else _check_submission_size(filename, content)
+        if size_error:
+            return _reject(size_error)
+        # Two students' ``main.py`` dropped together overwrote each other, so one
+        # was never scored and the job showed one file fewer.
+        target = _unique_child_path(job_dir, PathLib(filename))
+        target.write_bytes(content)
+        if is_zip:
+            try:
+                _extract_zip(target, job_dir, skipped=skipped)
+            except UploadTooLargeError as exc:
+                return _reject(str(exc))
+            except (zipfile.BadZipFile, RuntimeError, NotImplementedError):
+                # A corrupt, encrypted or unsupported archive was an unhandled 500.
+                return _reject("The file is not a valid, readable .zip archive.")
 
     submissions = _read_files_from_dir(job_dir)
+    count_error = _check_submission_count(len(submissions))
+    if count_error:
+        return _reject(count_error)
     if not submissions:
         shutil.rmtree(job_dir, ignore_errors=True)
         return JSONResponse(
@@ -8773,6 +8806,7 @@ async def detect_ai_generated_code(
         "skipped_files": _skipped_files_summary(skipped),
         # Store first 4 KB of each file for the report code preview
         "submissions": {k: v[:4096] for k, v in submissions.items()},
+        "source_digests": _source_digests(submissions),
     }
     _persist_job(job_id)
     background_tasks.add_task(_finalize_ai_detection_job, job_id, submissions)
@@ -10182,6 +10216,9 @@ async def _run_analysis_in_workspace(
                 "report_json_path": str(json_report_path),
                 "committee_report_path": str(committee_report_path),
                 "submissions": {k: v[:3000] for k, v in submissions.items()},
+                # Hash, lines and size of the full text: the report's Source
+                # Provenance section printed them for the 3000-character preview.
+                "source_digests": _source_digests(submissions),
             }
         )
         # `_set_job_progress` rewrites job.json because the stage changed, so it
@@ -11446,6 +11483,17 @@ def _distinct_enrollment_counts(db: Any, course_ids: list[Any]) -> dict[Any, int
     return {str(key): int(count) for key, count in rows}
 
 
+def _list_failure_response(what: str) -> JSONResponse:
+    """A generic 500 for a list that could not be read, with the request's correlation ID."""
+    from src.backend.api.middleware.request_id import get_current_request_id
+
+    ref = get_current_request_id() or uuid.uuid4().hex[:12]
+    return JSONResponse(
+        status_code=500,
+        content={"error": f"Could not load {what}. Reference: {ref}"},
+    )
+
+
 @app.get("/api/courses")
 async def get_courses(request: Request) -> dict[str, Any]:
     """Return the courses visible to the current user.
@@ -11523,7 +11571,9 @@ async def get_courses(request: Request) -> dict[str, Any]:
         logger.warning(
             "Failed to fetch courses (instructor + org scoped)", exc_info=True
         )
-        return {"courses": []}
+        # An empty list read as "No courses yet" when the database failed, which
+        # could lead an admin to recreate courses that exist.
+        return _list_failure_response("courses")
 
 
 @app.get("/api/assignments")
@@ -11608,7 +11658,9 @@ async def get_assignments(
         logger.warning(
             "Failed to fetch assignments (instructor + org scoped)", exc_info=True
         )
-        return {"assignments": []}
+        # An empty list read as "No assignments yet" when the database failed, which
+        # could lead an admin to recreate assignments that exist.
+        return _list_failure_response("assignments")
 
 
 def _course_analytics_payload(
@@ -19614,39 +19666,69 @@ async def list_weight_audit(request: Request, limit: int = 20):
     return JSONResponse(content={"entries": entries})
 
 
+def _purge_expired_jobs() -> int:
+    """Run one retention sweep: delete jobs older than their tenant's ``retention_days``.
+
+    Only the ``jobs`` row used to be deleted. The job's ``job.json``, reports and
+    uploaded student code stayed on disk, and the job is loaded from ``job.json``
+    first, so a purged analysis still opened with its results and came back in job
+    lists. Each purged job's files and in-memory entry now go with the row.
+
+    Returns:
+        How many jobs were purged.
+    """
+    purged: list[str] = []
+    with SessionLocal() as db:
+        tenants = db.query(Tenant).filter(Tenant.retention_days.isnot(None)).all()
+        for tenant in tenants:
+            cutoff = datetime.now() - timedelta(days=tenant.retention_days)
+            expired_jobs = (
+                db.query(Job)
+                .filter(
+                    Job.tenant_id == tenant.id,
+                    Job.created_at < cutoff,
+                    Job.status.in_(["completed", "failed", "cancelled"]),
+                )
+                .all()
+            )
+            for job in expired_jobs:
+                purged.append(str(job.id))
+                db.delete(job)
+            if expired_jobs:
+                db.commit()
+                logger.info(
+                    "Cleaned up %d expired jobs for tenant %s",
+                    len(expired_jobs),
+                    tenant.id,
+                )
+    for job_id in purged:
+        _jobs.pop(job_id, None)
+        shutil.rmtree(UPLOADS_DIR / job_id, ignore_errors=True)
+        shutil.rmtree(_job_report_dir(job_id), ignore_errors=True)
+    if purged:
+        _JOB_LIST_CACHE.clear()
+    return len(purged)
+
+
+#: Seconds after startup before the first retention sweep.
+_RETENTION_FIRST_SWEEP_DELAY_SECONDS = 300
+
+
 def _cleanup_expired_jobs():
-    """Delete jobs older than each tenant's retention_days setting."""
+    """Apply each tenant's retention_days shortly after startup, then once a day.
+
+    The first sweep used to wait a full day, so a server restarted more often
+    than daily never applied retention at all.
+    """
     import time
 
+    time.sleep(_RETENTION_FIRST_SWEEP_DELAY_SECONDS)
     while True:
-        time.sleep(86400)  # Run once per day
         try:
-            with SessionLocal() as db:
-                tenants = (
-                    db.query(Tenant).filter(Tenant.retention_days.isnot(None)).all()
-                )
-                for tenant in tenants:
-                    cutoff = datetime.now() - timedelta(days=tenant.retention_days)
-                    expired_jobs = (
-                        db.query(Job)
-                        .filter(
-                            Job.tenant_id == tenant.id,
-                            Job.created_at < cutoff,
-                            Job.status.in_(["completed", "failed", "cancelled"]),
-                        )
-                        .all()
-                    )
-                    for job in expired_jobs:
-                        db.delete(job)
-                    if expired_jobs:
-                        db.commit()
-                        logger.info(
-                            "Cleaned up %d expired jobs for tenant %s",
-                            len(expired_jobs),
-                            tenant.id,
-                        )
+            _purge_expired_jobs()
         except Exception:
             logger.exception("Job cleanup worker error")
+        time.sleep(86400)  # Run once per day
 
 
 # ============================================================

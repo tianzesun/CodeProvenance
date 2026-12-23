@@ -203,3 +203,29 @@ def test_appendix_numbers_lines_at_newlines_only_like_the_matcher() -> None:
     report = IntegrityAssessmentReportGenerator().generate_from_job(job)
     block = report.pair_results[0].matched_blocks[0]
     assert block.lines_a == "def total(xs):\n    return sum(xs)"
+
+
+def test_source_provenance_describes_the_whole_file_not_the_preview() -> None:
+    """Jobs keep a 3000-character preview; the printed hash must be the full file's."""
+    import hashlib
+
+    from src.backend.api import server
+
+    full = "".join(f"value_{i} = {i}\n" for i in range(400))  # well over 3000 chars
+    job = _job(
+        submissions={"a.py": full[:3000]},
+        source_digests=server._source_digests({"a.py": full}),
+    )
+    report = IntegrityAssessmentReportGenerator().generate_from_job(job)
+
+    (source,) = report.sources
+    assert source.sha256 == hashlib.sha256(full.encode("utf-8")).hexdigest()
+    assert source.line_count == 400
+    assert source.file_size == len(full)
+
+
+def test_a_final_newline_does_not_count_as_a_line() -> None:
+    report = IntegrityAssessmentReportGenerator().generate_from_job(
+        _job(submissions={"a.py": CODE_A})
+    )
+    assert report.sources[0].line_count == 5
