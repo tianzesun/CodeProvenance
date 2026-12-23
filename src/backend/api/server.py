@@ -11483,6 +11483,17 @@ def _distinct_enrollment_counts(db: Any, course_ids: list[Any]) -> dict[Any, int
     return {str(key): int(count) for key, count in rows}
 
 
+def _list_failure_response(what: str) -> JSONResponse:
+    """A generic 500 for a list that could not be read, with the request's correlation ID."""
+    from src.backend.api.middleware.request_id import get_current_request_id
+
+    ref = get_current_request_id() or uuid.uuid4().hex[:12]
+    return JSONResponse(
+        status_code=500,
+        content={"error": f"Could not load {what}. Reference: {ref}"},
+    )
+
+
 @app.get("/api/courses")
 async def get_courses(request: Request) -> dict[str, Any]:
     """Return the courses visible to the current user.
@@ -11560,7 +11571,9 @@ async def get_courses(request: Request) -> dict[str, Any]:
         logger.warning(
             "Failed to fetch courses (instructor + org scoped)", exc_info=True
         )
-        return {"courses": []}
+        # An empty list read as "No courses yet" when the database failed, which
+        # could lead an admin to recreate courses that exist.
+        return _list_failure_response("courses")
 
 
 @app.get("/api/assignments")
@@ -11645,7 +11658,9 @@ async def get_assignments(
         logger.warning(
             "Failed to fetch assignments (instructor + org scoped)", exc_info=True
         )
-        return {"assignments": []}
+        # An empty list read as "No assignments yet" when the database failed, which
+        # could lead an admin to recreate assignments that exist.
+        return _list_failure_response("assignments")
 
 
 def _course_analytics_payload(
