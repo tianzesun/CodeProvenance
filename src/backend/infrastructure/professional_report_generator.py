@@ -17,7 +17,7 @@ Usage:
 import hashlib
 import json
 import logging
-from datetime import datetime
+from datetime import datetime, timezone
 from html import escape
 from pathlib import Path
 from typing import Any
@@ -44,7 +44,7 @@ class ReportGenerator:
 
     def generate_html_report(self, results: dict[str, Any]) -> str:
         """Generate a comprehensive, Turnitin-grade HTML originality report."""
-        now = datetime.now()
+        now = datetime.now(timezone.utc)  # the page labels it UTC
         timestamp = now.strftime("%B %d, %Y at %H:%M UTC")
         timestamp_short = now.strftime("%Y-%m-%d %H:%M")
         summary = results.get("summary", {})

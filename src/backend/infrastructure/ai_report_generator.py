@@ -5,7 +5,7 @@ Kept in a separate module so the CSS/HTML strings never conflict with
 Python 3.12 f-string parsing rules.
 """
 
-from datetime import datetime
+from datetime import datetime, timezone
 from html import escape as _esc
 from typing import Any
 
@@ -522,7 +522,7 @@ def build_ai_originality_report_html(job: dict[str, Any]) -> str:
     submissions = (
         ai.get("submissions") if isinstance(ai.get("submissions"), list) else []
     )
-    timestamp = datetime.now().strftime("%B %d, %Y at %H:%M UTC")
+    timestamp = datetime.now(timezone.utc).strftime("%B %d, %Y at %H:%M UTC")
     report_id = str(job.get("id") or "")
     assignment = _esc(str(job.get("assignment_name") or "AI Generated Code Review"))
     course = _esc(str(job.get("course_name") or "Course"))
