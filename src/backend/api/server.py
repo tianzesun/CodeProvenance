@@ -8699,20 +8699,46 @@ async def detect_ai_generated_code(
 
     uploads = list(files or [])
     skipped: list[dict[str, str]] = []
+    max_file_bytes = settings.MAX_FILE_SIZE_MB * 1024 * 1024
+    max_zip_bytes = 200 * 1024 * 1024  # same cap as /api/upload-zip
+
+    def _reject(message: str) -> JSONResponse:
+        shutil.rmtree(job_dir, ignore_errors=True)
+        return JSONResponse(status_code=400, content={"error": message})
 
     for upload in uploads:
         if not upload.filename:
             continue
         filename = PathLib(upload.filename).name
-        content = await upload.read()
-        target = job_dir / filename
-        target.write_bytes(content)
-        if filename.lower().endswith(".zip"):
-            _extract_zip(target, job_dir, skipped=skipped)
-        elif not _is_code_file(filename):
+        is_zip = filename.lower().endswith(".zip")
+        if not is_zip and not _is_code_file(filename):
             _note_skipped_file(skipped, filename)
+            continue
+        # Same limits as the Plagiarism Checker upload; this route read any size.
+        limit = max_zip_bytes if is_zip else max_file_bytes
+        content = await upload.read(limit + 1)
+        if is_zip and len(content) > max_zip_bytes:
+            return _reject("ZIP file exceeds the 200 MB size limit.")
+        size_error = None if is_zip else _check_submission_size(filename, content)
+        if size_error:
+            return _reject(size_error)
+        # Two students' ``main.py`` dropped together overwrote each other, so one
+        # was never scored and the job showed one file fewer.
+        target = _unique_child_path(job_dir, PathLib(filename))
+        target.write_bytes(content)
+        if is_zip:
+            try:
+                _extract_zip(target, job_dir, skipped=skipped)
+            except UploadTooLargeError as exc:
+                return _reject(str(exc))
+            except (zipfile.BadZipFile, RuntimeError, NotImplementedError):
+                # A corrupt, encrypted or unsupported archive was an unhandled 500.
+                return _reject("The file is not a valid, readable .zip archive.")
 
     submissions = _read_files_from_dir(job_dir)
+    count_error = _check_submission_count(len(submissions))
+    if count_error:
+        return _reject(count_error)
     if not submissions:
         shutil.rmtree(job_dir, ignore_errors=True)
         return JSONResponse(

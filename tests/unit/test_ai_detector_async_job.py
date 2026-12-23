@@ -479,3 +479,54 @@ class TestAssignmentResolution:
                 )
                 db.commit()
             self._cleanup(tag)
+
+
+class TestUploadFiles:
+    """What ``POST /api/ai-detect`` keeps from the files a professor drops in."""
+
+    @pytest.fixture
+    def client(self, monkeypatch, tmp_path):
+        from fastapi.testclient import TestClient
+
+        monkeypatch.setattr(server, "UPLOADS_DIR", tmp_path / "uploads")
+        monkeypatch.setattr(server, "_job_report_dir", lambda job_id: tmp_path / job_id)
+        monkeypatch.setattr(server, "_persist_job", lambda job_id: None)
+        monkeypatch.setattr(server, "_finalize_ai_detection_job", lambda *a: None)
+        monkeypatch.setattr(
+            server,
+            "_authenticate_request",
+            lambda *a, **k: {"id": "u-ai-upload", "role": "professor", "tenant_id": None},
+        )
+        cookies = TestAssignmentResolution()._cookie_jar("u-ai-upload")
+        return TestClient(server.app, cookies=cookies)
+
+    def _post(self, client, files):
+        return client.post(
+            "/api/ai-detect",
+            files=[("files", (name, body, "application/octet-stream")) for name, body in files],
+        )
+
+    def test_two_files_with_the_same_name_are_both_scored(self, client) -> None:
+        """Two students' ``main.py`` dropped together used to overwrite each other."""
+        first = b"def area(w, h):\n    return w * h\n\nprint(area(3, 4))\n"
+        second = b"import math\n\nradius = float(input())\nprint(math.pi * radius ** 2)\n"
+        resp = self._post(client, [("main.py", first), ("main.py", second)])
+        assert resp.status_code == 200, resp.text
+        job = server._jobs.pop(resp.json()["job_id"])
+        assert job["file_count"] == 2
+        assert sorted(job["submissions"].values()) == sorted(
+            [first.decode(), second.decode()]
+        )
+
+    def test_a_corrupt_zip_is_a_400_not_a_500(self, client) -> None:
+        resp = self._post(client, [("class.zip", b"this is not a zip archive")])
+        assert resp.status_code == 400, resp.text
+        assert "zip" in resp.json()["error"].lower()
+
+    def test_an_oversized_file_is_rejected_like_the_plagiarism_upload(
+        self, client, monkeypatch
+    ) -> None:
+        monkeypatch.setattr(server.settings, "MAX_FILE_LINES", 5)
+        resp = self._post(client, [("big.py", b"x = 1\n" * 50)])
+        assert resp.status_code == 400, resp.text
+        assert "line per-file limit" in resp.json()["error"]
