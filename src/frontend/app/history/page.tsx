@@ -94,8 +94,8 @@ const SORT_OPTIONS: { value: string; label: string }[] = [
   { value: 'name:desc', label: 'Name Z–A' },
   { value: 'submissions:desc', label: 'Most submissions' },
   { value: 'submissions:asc', label: 'Fewest submissions' },
-  { value: 'highRisk:desc', label: 'Most high-risk' },
-  { value: 'highRisk:asc', label: 'Fewest high-risk' },
+  { value: 'highRisk:desc', label: 'Most flagged pairs' },
+  { value: 'highRisk:asc', label: 'Fewest flagged pairs' },
 ];
 
 const REFERENCE_HEADERS = ['x-correlation-id', 'x-request-id'];
@@ -554,9 +554,11 @@ function HistoryCard({ job }: { job: JobItem }) {
       <div className="mt-3 flex flex-wrap items-center gap-2">
         <StatusChip status={job.status} />
         <ReviewChip status={job.reviewStatus} />
+        {/* Pairs at or above the check's flag threshold (summary.suspicious_pairs), as on the
+            home page. They were labelled "high-risk", which is the results page's 0.65+ band. */}
         {job.highSimilarityCount > 0 && (
           <span className="inline-flex items-center rounded-full border border-red-500/20 bg-red-500/10 px-2.5 py-1 text-xs font-semibold text-red-700 dark:text-red-400">
-            {job.highSimilarityCount} high-risk
+            {job.highSimilarityCount} flagged {job.highSimilarityCount === 1 ? 'pair' : 'pairs'}
           </span>
         )}
         {job.persistenceWarning && <PersistenceWarning text={job.persistenceWarning} />}
@@ -845,7 +847,7 @@ export default function HistoryPage() {
         <PageHeader
           eyebrow="History"
           title="Plagiarism check history"
-          description="Every similarity check with its review state, high-risk count, and one-click exports."
+          description="Every similarity check with its review state, flagged-pair count, and one-click exports."
           eyebrowStyle="badge"
           action={
             <Link
@@ -982,7 +984,7 @@ export default function HistoryPage() {
                       {renderSortableTh('date', 'Date', 'left', '100px')}
                       {renderSortableTh('name', 'Check', 'left', '190px')}
                       {renderSortableTh('submissions', 'Submissions', 'right', '100px')}
-                      {renderSortableTh('highRisk', 'High-risk', 'right', '90px')}
+                      {renderSortableTh('highRisk', 'Flagged pairs', 'right', '90px')}
                       <th scope="col" className="whitespace-nowrap px-4 py-3 text-left" style={{ width: '120px' }}>
                         Review
                       </th>
