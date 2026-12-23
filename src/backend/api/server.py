@@ -19640,39 +19640,69 @@ async def list_weight_audit(request: Request, limit: int = 20):
     return JSONResponse(content={"entries": entries})
 
 
+def _purge_expired_jobs() -> int:
+    """Run one retention sweep: delete jobs older than their tenant's ``retention_days``.
+
+    Only the ``jobs`` row used to be deleted. The job's ``job.json``, reports and
+    uploaded student code stayed on disk, and the job is loaded from ``job.json``
+    first, so a purged analysis still opened with its results and came back in job
+    lists. Each purged job's files and in-memory entry now go with the row.
+
+    Returns:
+        How many jobs were purged.
+    """
+    purged: list[str] = []
+    with SessionLocal() as db:
+        tenants = db.query(Tenant).filter(Tenant.retention_days.isnot(None)).all()
+        for tenant in tenants:
+            cutoff = datetime.now() - timedelta(days=tenant.retention_days)
+            expired_jobs = (
+                db.query(Job)
+                .filter(
+                    Job.tenant_id == tenant.id,
+                    Job.created_at < cutoff,
+                    Job.status.in_(["completed", "failed", "cancelled"]),
+                )
+                .all()
+            )
+            for job in expired_jobs:
+                purged.append(str(job.id))
+                db.delete(job)
+            if expired_jobs:
+                db.commit()
+                logger.info(
+                    "Cleaned up %d expired jobs for tenant %s",
+                    len(expired_jobs),
+                    tenant.id,
+                )
+    for job_id in purged:
+        _jobs.pop(job_id, None)
+        shutil.rmtree(UPLOADS_DIR / job_id, ignore_errors=True)
+        shutil.rmtree(_job_report_dir(job_id), ignore_errors=True)
+    if purged:
+        _JOB_LIST_CACHE.clear()
+    return len(purged)
+
+
+#: Seconds after startup before the first retention sweep.
+_RETENTION_FIRST_SWEEP_DELAY_SECONDS = 300
+
+
 def _cleanup_expired_jobs():
-    """Delete jobs older than each tenant's retention_days setting."""
+    """Apply each tenant's retention_days shortly after startup, then once a day.
+
+    The first sweep used to wait a full day, so a server restarted more often
+    than daily never applied retention at all.
+    """
     import time
 
+    time.sleep(_RETENTION_FIRST_SWEEP_DELAY_SECONDS)
     while True:
-        time.sleep(86400)  # Run once per day
         try:
-            with SessionLocal() as db:
-                tenants = (
-                    db.query(Tenant).filter(Tenant.retention_days.isnot(None)).all()
-                )
-                for tenant in tenants:
-                    cutoff = datetime.now() - timedelta(days=tenant.retention_days)
-                    expired_jobs = (
-                        db.query(Job)
-                        .filter(
-                            Job.tenant_id == tenant.id,
-                            Job.created_at < cutoff,
-                            Job.status.in_(["completed", "failed", "cancelled"]),
-                        )
-                        .all()
-                    )
-                    for job in expired_jobs:
-                        db.delete(job)
-                    if expired_jobs:
-                        db.commit()
-                        logger.info(
-                            "Cleaned up %d expired jobs for tenant %s",
-                            len(expired_jobs),
-                            tenant.id,
-                        )
+            _purge_expired_jobs()
         except Exception:
             logger.exception("Job cleanup worker error")
+        time.sleep(86400)  # Run once per day
 
 
 # ============================================================
