@@ -13,7 +13,7 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
 
 from src.backend.engines.ai.fp_baseline import band_caveat
@@ -149,7 +149,9 @@ class EvidenceDossierService:
 
         return {
             "job_id": str(job.get("id") or ""),
-            "generated_at": datetime.now().isoformat(),
+            # With its offset: a naive server-local time was read by the browser
+            # as the viewer's own local time.
+            "generated_at": datetime.now(timezone.utc).isoformat(),
             "coverage": {
                 "ai_detection": bool(ai_by_name),
                 "web_analysis": bool(web_by_name),

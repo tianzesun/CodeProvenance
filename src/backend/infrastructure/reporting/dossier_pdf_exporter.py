@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import html
 import logging
+from datetime import datetime, timezone
 from typing import Any
 
 logger = logging.getLogger(__name__)
@@ -104,6 +105,24 @@ def _esc(value: Any) -> str:
     return html.escape(str(value if value is not None else ""), quote=True)
 
 
+def _utc_stamp(value: Any) -> str:
+    """An ISO timestamp as ``YYYY-MM-DD HH:MM UTC`` (a naive one is taken as UTC).
+
+    The printed dossier cut the raw string, so a generated time had no zone and
+    an evening viva recorded in Toronto printed as the next day's date.
+    """
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    try:
+        parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return text
+    if parsed.tzinfo is not None:
+        parsed = parsed.astimezone(timezone.utc)
+    return parsed.strftime("%Y-%m-%d %H:%M UTC")
+
+
 def _pct(value: Any) -> str:
     """Format an optional similarity/probability as a percentage label."""
     if value is None:
@@ -148,7 +167,7 @@ class DossierPdfExporter:
 <p class="meta">
 Job {_esc(dossier.get("job_id", ""))} &middot; {len(students)} student
 {"s" if len(students) != 1 else ""} &middot; generated
-{_esc(str(dossier.get("generated_at") or "")[:19].replace("T", " "))}
+{_esc(_utc_stamp(dossier.get("generated_at")))}
 </p>
 <p class="coverage">{coverage_chips}</p>
 {cards}
@@ -187,7 +206,7 @@ Job {_esc(dossier.get("job_id", ""))} &middot; {len(students)} student
         if viva_outcome.get("outcome"):
             key = str(viva_outcome.get("outcome"))
             label = OUTCOME_LABELS.get(key, key)
-            conducted = str(viva_outcome.get("conducted_at") or "")[:10]
+            conducted = _utc_stamp(viva_outcome.get("conducted_at"))
             notes = viva_outcome.get("notes")
             outcome_html = (
                 '<p class="viva-outcome">'
