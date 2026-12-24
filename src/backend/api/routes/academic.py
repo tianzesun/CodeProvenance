@@ -3,6 +3,7 @@ API routes for managing Organizations, Courses, Assignments, Students, and Enrol
 """
 
 import logging
+import uuid
 from datetime import date, datetime
 from typing import Any, Optional
 
@@ -60,6 +61,18 @@ require_course_write = require_user_permission("course:manage")
 require_roster_write = require_user_permission("roster:manage")
 
 
+def _require_uuid(value: str, label: str) -> None:
+    """404 for a path id that is not a UUID.
+
+    Every academic table keys on UUIDs. Anything else reached a UUID column and
+    Postgres refused it, so a mistyped or truncated link answered 500.
+    """
+    try:
+        uuid.UUID(str(value))
+    except ValueError:
+        raise HTTPException(status_code=404, detail=f"{label} not found") from None
+
+
 def require_course_read_access(
     course_id: str,
     request: Request,
@@ -70,6 +83,7 @@ def require_course_read_access(
     Admins may read any course in their organization; professors only the
     courses they are assigned to.
     """
+    _require_uuid(course_id, "Course")
     user = dashboard_user(request)
     if not academic_access.can_read_course(db, user, course_id):
         raise HTTPException(status_code=403, detail="Not authorized for this course")
@@ -82,6 +96,7 @@ def require_assignment_write_access(
     db: Session = Depends(get_db),
 ) -> dict:
     """Dependency: only the professor teaching ``course_id`` may write its assignments."""
+    _require_uuid(course_id, "Course")
     user = dashboard_user(request)
     if not academic_access.can_manage_course_assignments(db, user, course_id):
         raise HTTPException(
@@ -96,6 +111,7 @@ def require_assignment_read_access(
     db: Session = Depends(get_db),
 ) -> dict:
     """Dependency: the caller must be allowed to read the assignment's course."""
+    _require_uuid(assignment_id, "Assignment")
     user = dashboard_user(request)
     course_id = academic_access.course_id_for_assignment(db, assignment_id)
     if course_id is None:
@@ -113,6 +129,7 @@ def require_assignment_write_access_by_id(
     db: Session = Depends(get_db),
 ) -> dict:
     """Dependency for ``/assignments/{id}``: resolve its course, then check rights."""
+    _require_uuid(assignment_id, "Assignment")
     user = dashboard_user(request)
     course_id = academic_access.course_id_for_assignment(db, assignment_id)
     if course_id is None:
@@ -688,6 +705,7 @@ async def update_term(
             400 blank name or inverted date window, 409 when the new
             ``(name, year)`` is already registered for the organization.
     """
+    _require_uuid(term_id, "Term")
     term = _get_org_term_or_error(db, request, term_id)
 
     name = _validate_term_name_and_year(term_data.name, term_data.year)
@@ -745,6 +763,7 @@ async def delete_term(
     Courses keep their mirrored ``term``/``year`` text, so removing a term from
     the registry never strips a course of its term label.
     """
+    _require_uuid(term_id, "Term")
     term = _get_org_term_or_error(db, request, term_id)
 
     db.query(Course).filter(Course.term_id == term_id).update(
@@ -868,6 +887,7 @@ async def list_courses(
     the org filter can never widen "my courses" into the whole catalog.
     """
     user = dashboard_user(request)
+    _require_uuid(org_id, "Organization")
     query = db.query(Course).filter(Course.organization_id == org_id)
     query = query.filter(
         Course.id.in_(academic_access.visible_course_id_query(db, user))
@@ -1079,6 +1099,7 @@ async def delete_course_by_id(
     current_user: dict = Depends(require_course_write),
 ):
     """Delete a course by ID (admin-only, scoped to the caller's org)."""
+    _require_uuid(course_id, "Course")
     org_id = current_user.get("organization_id")
     if not org_id:
         raise HTTPException(
@@ -1443,6 +1464,8 @@ async def remove_enrollment(
     current_user: dict = Depends(require_roster_write),
 ):
     """Remove a student from a course (same roster permission as enrolling)."""
+    _require_uuid(course_id, "Course")
+    _require_uuid(enrollment_id, "Enrollment")
     course = db.query(Course).filter(Course.id == course_id).first()
     if not course:
         raise HTTPException(status_code=404, detail="Course not found")

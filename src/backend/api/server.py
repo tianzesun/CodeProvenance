@@ -10785,10 +10785,23 @@ def _can_manage_job_sharing(db: Any, job: dict[str, Any], user: dict[str, Any]) 
     return bool(course_id) and sharing.can_manage_course_sharing(db, user, course_id)
 
 
+def _require_course_id_shape(course_id: str) -> None:
+    """404 for a course id that is not a UUID.
+
+    Course ids are UUIDs. Anything else reached the UUID column and Postgres
+    refused it, so a mistyped or truncated course link answered 500.
+    """
+    try:
+        uuid.UUID(str(course_id))
+    except ValueError:
+        raise HTTPException(status_code=404, detail="Course not found") from None
+
+
 @app.get("/api/courses/{course_id}/sharing")
 async def get_course_sharing(course_id: str, request: Request):
     """Who a course is shared with, for anyone who can see the course."""
     user = _require_non_guest(request)
+    _require_course_id_shape(course_id)
     with SessionLocal() as db:
         if not academic_access.can_read_course(db, user, course_id):
             raise HTTPException(status_code=404, detail="Course not found")
@@ -10802,6 +10815,7 @@ async def get_course_sharing(course_id: str, request: Request):
 async def set_course_sharing(course_id: str, request: Request):
     """Replace a course's shares (its primary instructors only)."""
     user = _require_non_guest(request)
+    _require_course_id_shape(course_id)
     workspace, user_ids = await _read_sharing_request(request)
     with SessionLocal() as db:
         if not academic_access.can_read_course(db, user, course_id):
@@ -11742,6 +11756,7 @@ async def get_course_detail(course_id: str, request: Request) -> dict[str, Any]:
         raise HTTPException(status_code=401, detail="Authentication required")
 
     with SessionLocal() as db:
+        _require_course_id_shape(course_id)
         course = db.query(Course).filter(Course.id == course_id).first()
         if not course:
             raise HTTPException(status_code=404, detail="Course not found")
