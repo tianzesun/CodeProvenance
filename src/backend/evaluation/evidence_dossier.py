@@ -116,6 +116,14 @@ class EvidenceDossierService:
             for entry in (job.get("web_analysis") or {}).get("submissions") or []
         }
         peer_by_name = self._peer_similarity_by_name(job.get("results") or [])
+        # Previous-term matching adds pairs with earlier offerings' submissions.
+        # They stay as partners, but are not students of this class: they got a
+        # dossier card and viva questions of their own.
+        class_names = job.get("submissions")
+        if isinstance(class_names, dict) and class_names:
+            peer_by_name = {
+                name: entry for name, entry in peer_by_name.items() if name in class_names
+            }
 
         names: list[str] = []
         for name in list(ai_by_name) + list(web_by_name) + list(peer_by_name):
