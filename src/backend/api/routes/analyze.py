@@ -185,6 +185,36 @@ def prepare_submissions(raw: Any, allowed_extensions: Any) -> list[dict[str, Any
     return prepared
 
 
+def check_assignment(request: Request, assignment_id: Any) -> str | None:
+    """The assignment to file the job under, checked before the job row exists.
+
+    An unknown or malformed id reached the jobs table and failed there (a 500
+    after validation). A signed-in person gets the dashboard upload's rule: only
+    an assignment of a course they can read.
+    """
+    if assignment_id in (None, ""):
+        return None
+    try:
+        assignment_id = str(uuid.UUID(str(assignment_id)))
+    except ValueError:
+        raise _bad_request("assignment_id must be an assignment id") from None
+    # Lazy: server imports this router.
+    from src.backend.api import server
+
+    user = getattr(request.state, "user", None)
+    if user is not None and user.get("role") != "api":
+        error = server._assignment_access_error(user, assignment_id)
+        if error is not None:
+            raise HTTPException(
+                status_code=error.status_code, detail="The assignment is not available"
+            )
+        return assignment_id
+    with server.SessionLocal() as db:
+        if server.academic_access.course_id_for_assignment(db, assignment_id) is None:
+            raise _bad_request("The assignment is not available")
+    return assignment_id
+
+
 # ---------------------------------------------------------------------------
 # Endpoints
 # ---------------------------------------------------------------------------
@@ -262,7 +292,7 @@ def analyze_submissions(
     if not isinstance(options, dict):
         raise _bad_request("options must be an object")
     job_name = str(analysis_data.get("name") or "Unnamed Analysis")[:_MAX_NAME_CHARS]
-    assignment_id = analysis_data.get("assignment_id")
+    assignment_id = check_assignment(request, analysis_data.get("assignment_id"))
 
     # Set tenant context
     set_tenant_context(db, tenant_id)

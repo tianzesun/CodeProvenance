@@ -83,3 +83,75 @@ def test_every_v1_job_endpoint_applies_the_rule(
     with pytest.raises(HTTPException) as exc:
         endpoint(JOB_ID, _request(COLLEAGUE), db=None, **kwargs)
     assert exc.value.status_code == 404
+
+
+def _analyze(monkeypatch, user, assignment_id):
+    """Call POST /api/v1/analyze up to job creation; return the assignment it used."""
+    monkeypatch.setattr(analyze, "get_current_tenant", lambda request: "t1")
+    monkeypatch.setattr(analyze.rate_limiter, "check_rate_limit", lambda *a: None)
+    monkeypatch.setattr(analyze, "set_tenant_context", lambda db, tenant_id: None)
+    created: list[object] = []
+
+    class Stop(Exception):
+        pass
+
+    def create_job(**kwargs):
+        created.append(kwargs.get("assignment_id"))
+        raise Stop
+
+    monkeypatch.setattr(analyze.JobService, "create_job", staticmethod(create_job))
+    body = {
+        "submissions": [
+            {"name": "a.py", "content": "print(1)"},
+            {"name": "b.py", "content": "print(2)"},
+        ],
+        "assignment_id": assignment_id,
+    }
+    try:
+        analyze.analyze_submissions(_request(user), body, db=None)
+    except Stop:
+        return created[0]
+    raise AssertionError("no job was created")
+
+
+def test_a_signed_in_person_cannot_file_under_a_course_they_cannot_read(
+    monkeypatch,
+) -> None:
+    """Same rule as the dashboard upload (``_assignment_access_error``)."""
+    monkeypatch.setattr(
+        server.academic_access, "course_id_for_assignment", lambda db, aid: "course-1"
+    )
+    monkeypatch.setattr(
+        server.academic_access, "can_read_course", lambda db, user, cid: False
+    )
+    with pytest.raises(HTTPException) as exc:
+        _analyze(monkeypatch, COLLEAGUE, str(uuid.uuid4()))
+    assert exc.value.status_code == 403
+
+    monkeypatch.setattr(
+        server.academic_access, "can_read_course", lambda db, user, cid: True
+    )
+    allowed = str(uuid.uuid4())
+    assert _analyze(monkeypatch, OWNER, allowed) == allowed
+
+
+@pytest.mark.parametrize("user", [OWNER, API_KEY])
+@pytest.mark.parametrize("assignment_id", ["not-an-id", 42, str(uuid.uuid4())])
+def test_a_malformed_or_unknown_assignment_is_refused(
+    monkeypatch, user, assignment_id
+) -> None:
+    """It reached the jobs table and failed there, a 500 after validation."""
+    monkeypatch.setattr(
+        server.academic_access, "course_id_for_assignment", lambda db, aid: None
+    )
+    with pytest.raises(HTTPException) as exc:
+        _analyze(monkeypatch, user, assignment_id)
+    # A signed-in person gets the dashboard upload's 403 for an unknown assignment.
+    unknown_for_person = user is OWNER and isinstance(assignment_id, str) and (
+        assignment_id != "not-an-id"
+    )
+    assert exc.value.status_code == (403 if unknown_for_person else 400)
+
+
+def test_no_assignment_is_still_fine(monkeypatch) -> None:
+    assert _analyze(monkeypatch, API_KEY, None) is None
