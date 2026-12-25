@@ -204,7 +204,14 @@ def set_sharing(
     if resource_type not in SHARE_RESOURCE_TYPES:
         raise ValueError(f"Unknown resource type: {resource_type}")
     sharer_workspace = workspace_id(sharer)
-    wanted = {str(uid) for uid in user_ids} - {str(sharer.get("id") or "")}
+    # Ids are compared in their canonical form: a malformed id reached the UUID
+    # column and Postgres refused it (a 500), and one in capitals matched no row.
+    user_ids = list(user_ids)
+    if not all(_is_uuid(uid) for uid in user_ids):
+        raise SharingError("Share only with faculty in your organization")
+    wanted = {str(uuid.UUID(str(uid))) for uid in user_ids} - {
+        str(sharer.get("id") or "")
+    }
     if wanted:
         found = {
             str(row.id): workspace_id(

@@ -182,6 +182,12 @@ def _require_job_access(job_id: str, user: dict[str, Any]) -> None:
         raise HTTPException(status_code=404, detail="Job not found.")
 
 
+def _pair_names(first: str, second: str) -> tuple[str, str]:
+    """A pair's two submission names, stripped and in sorted order."""
+    a_name, b_name = sorted((first.strip(), second.strip()))
+    return a_name, b_name
+
+
 def _get_threshold_config(
     db: Session, assignment_mode: str | None
 ) -> tuple[BandThresholdConfig, str]:
@@ -329,12 +335,16 @@ def create_review(
     if rationale:
         rationale = rationale.strip()[:_RATIONALE_MAX_CHARS] or None
 
+    # Stored in sorted order, like similarity results, so (A, B) and (B, A)
+    # are one pair; otherwise each order counted as its own current review.
+    submission_a, submission_b = _pair_names(payload.submission_a, payload.submission_b)
+
     try:
         review = PairReviewService.create_review(
             db=db,
             job_id=job_id,
-            submission_a=payload.submission_a.strip(),
-            submission_b=payload.submission_b.strip(),
+            submission_a=submission_a,
+            submission_b=submission_b,
             reviewer_id=reviewer_id,
             band=band_result.band,
             disposition=payload.disposition,
@@ -441,11 +451,12 @@ def get_pair_review_history(
     user = _require_user(request)
     _require_job_access(job_id, user)
 
+    stored_a, stored_b = _pair_names(submission_a, submission_b)
     history = PairReviewService.get_history_for_pair(
         db,
         job_id=job_id,
-        submission_a=submission_a,
-        submission_b=submission_b,
+        submission_a=stored_a,
+        submission_b=stored_b,
     )
     return {
         "job_id": job_id,
