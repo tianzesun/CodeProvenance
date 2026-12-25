@@ -9807,6 +9807,10 @@ async def _run_analysis_in_workspace(
             return JSONResponse(status_code=400, content={"error": message})
 
         _jobs[job_id]["file_count"] = len(submissions)
+        # A cancel while the upload was read was overwritten by the write
+        # below, and the job then ran to "completed".
+        if _job_cancelled(job_id):
+            raise _JobCancelled(job_id)
         _jobs[job_id]["status"] = "analyzing"
         _persist_job(job_id)
         _update_job_status_in_db(job_id, "analyzing")
@@ -10303,10 +10307,15 @@ async def _run_analysis_in_workspace(
 
         return JSONResponse(content={"job_id": job_id, "status": "completed"})
     except _JobCancelled:
-        # Admin cancellation: the status already reads "cancelled" (DB flag
-        # set by the cancel endpoint). Report it without touching job state
-        # and without logging an error stack.
+        # Admin cancellation: the DB row already reads "cancelled" (set by the
+        # cancel endpoint). The run rebuilt this process's copy as
+        # "processing" (or set "completed" just before the last stage check),
+        # and job.json is read before the DB, so a cancelled job showed as
+        # running forever unless the copy says "cancelled" too.
         logger.info("Analysis cancelled for job %s", job_id)
+        if job_id in _jobs:
+            _jobs[job_id]["status"] = "cancelled"
+            _persist_job(job_id)
         return JSONResponse(content={"job_id": job_id, "status": "cancelled"})
     except SQLAlchemyError:
         # The exception text (SQL and parameters) stays in the log; the job

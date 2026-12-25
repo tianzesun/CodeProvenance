@@ -7,12 +7,16 @@ from fastapi.testclient import TestClient
 
 from src.backend.api import server
 from src.backend.config.database import SessionLocal
-from src.backend.models.database import Job, Tenant, User
+from src.backend.models.database import Job, SimilarityResult, Tenant, User
 
 
 def _delete_cancel_test_rows() -> None:
     """Remove cancel-test rows so reruns never pollute the workspace listing."""
     with SessionLocal() as db:
+        # A run that wrongly completes leaves result rows behind.
+        db.query(SimilarityResult).filter(
+            SimilarityResult.job_id.like("cancel-%")
+        ).delete(synchronize_session=False)
         db.query(Job).filter(Job.id.like("cancel-%")).delete(synchronize_session=False)
         db.query(User).filter(User.email.like("cancel-%@%")).delete(
             synchronize_session=False
@@ -329,3 +333,54 @@ class TestCancelAllJobsEndpoint:
         client = TestClient(server.app)
         response = client.post("/api/jobs/cancel-all", cookies=_cookie_jar())
         assert response.status_code == 403
+
+
+class TestCancelDuringRun:
+    """A cancel that lands before or during a run is what the job shows."""
+
+    @staticmethod
+    def _run(monkeypatch, tmp_path, cancel_while_reading: bool) -> tuple[str, str]:
+        monkeypatch.setattr(server, "REPORTS_DIR", tmp_path / "reports")
+        upload = tmp_path / "upload"
+        upload.mkdir()
+        (upload / "first.py").write_text("def f(x):\n    return x + 1\n")
+        (upload / "second.py").write_text("def g(y):\n    return y * 2\n")
+        with SessionLocal() as db:
+            tenant = _make_tenant(db, "run")
+            tenant_id = str(tenant.id)
+            job_id = _make_job(
+                db, tenant.id, "queued" if cancel_while_reading else "cancelled", "run"
+            )
+        if cancel_while_reading:
+            read = server._read_files_from_dir
+
+            def read_then_cancel(*args, **kwargs):
+                files = read(*args, **kwargs)
+                # The admin presses Cancel while the upload is being read.
+                server._update_job_status_in_db(job_id, "cancelled", "Cancelled by admin")
+                server._jobs[job_id]["status"] = "cancelled"
+                return files
+
+            monkeypatch.setattr(server, "_read_files_from_dir", read_then_cancel)
+        try:
+            server._run_analysis_background(
+                job_id, upload, "C", "A", None, "", 0.5,
+                {"id": None, "tenant_id": tenant_id},
+            )
+            with SessionLocal() as db:
+                db_status = db.query(Job.status).filter(Job.id == job_id).scalar()
+            return server._get_job(job_id)["status"], db_status
+        finally:
+            server._jobs.pop(job_id, None)
+
+    def test_a_job_cancelled_while_queued_shows_cancelled(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path
+    ) -> None:
+        """It read "processing" forever: the run rebuilt the job and stopped."""
+        assert self._run(monkeypatch, tmp_path, False) == ("cancelled", "cancelled")
+
+    def test_a_cancel_while_reading_the_upload_is_kept(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path
+    ) -> None:
+        """The "analyzing" write overwrote the cancel and the job completed."""
+        assert self._run(monkeypatch, tmp_path, True) == ("cancelled", "cancelled")
