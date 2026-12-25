@@ -195,6 +195,42 @@ def test_only_faculty_in_the_sharers_organization_can_be_added(world) -> None:
         )
 
 
+def test_a_malformed_user_id_is_refused_not_a_database_error(world) -> None:
+    with pytest.raises(sharing.SharingError), SessionLocal() as db:
+        sharing.set_sharing(
+            db,
+            "course",
+            world["course"],
+            sharer=_user(world, "owner"),
+            workspace=False,
+            user_ids=["not-a-user-id"],
+        )
+
+
+def test_a_user_id_in_capitals_shares_with_that_user(world) -> None:
+    with SessionLocal() as db:
+        shares = sharing.set_sharing(
+            db,
+            "course",
+            world["course"],
+            sharer=_user(world, "owner"),
+            workspace=False,
+            user_ids=[world["colleague"].upper()],
+        )
+    assert shares["user_ids"] == [world["colleague"]]
+
+
+def test_course_sharing_endpoint_answers_400_for_a_malformed_user_id(
+    world, monkeypatch
+) -> None:
+    owner = _client_as(world, "owner", monkeypatch)
+    response = owner.put(
+        f"/api/courses/{world['course']}/sharing",
+        json={"workspace": False, "user_ids": ["not-a-user-id"]},
+    )
+    assert response.status_code == 400, response.text
+
+
 def test_primary_instructors_manage_sharing_but_tas_do_not(world) -> None:
     with SessionLocal() as db:
         assert sharing.can_manage_course_sharing(
