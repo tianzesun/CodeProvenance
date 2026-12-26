@@ -429,3 +429,43 @@ class TestCancelDuringRun:
     ) -> None:
         """The "analyzing" write overwrote the cancel and the job completed."""
         assert self._run(monkeypatch, tmp_path, True) == ("cancelled", "cancelled")
+
+
+class TestDatabaseErrorDuringRun:
+    """A database error before the run completes ends the job, not an endless spinner."""
+
+    def test_a_database_error_before_completion_marks_the_job_failed(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path
+    ) -> None:
+        from sqlalchemy.exc import OperationalError
+
+        monkeypatch.setattr(server, "REPORTS_DIR", tmp_path / "reports")
+        upload = tmp_path / "upload"
+        upload.mkdir()
+        (upload / "first.py").write_text("def f(x):\n    return x + 1\n")
+        (upload / "second.py").write_text("def g(y):\n    return y * 2\n")
+        with SessionLocal() as db:
+            tenant = _make_tenant(db, "dberr")
+            tenant_id = str(tenant.id)
+            job_id = _make_job(db, tenant.id, "queued", "dberr")
+        real_update = server._update_job_status_in_db
+
+        def flaky_update(jid, status, error_message=None):
+            if status == "analyzing":
+                # The remote database drops the connection at the first write.
+                raise OperationalError("UPDATE jobs", {}, Exception("connection reset"))
+            return real_update(jid, status, error_message)
+
+        monkeypatch.setattr(server, "_update_job_status_in_db", flaky_update)
+        try:
+            server._run_analysis_background(
+                job_id, upload, "C", "A", None, "", 0.5,
+                {"id": None, "tenant_id": tenant_id},
+            )
+            job = server._get_job(job_id)
+            assert job["status"] == "failed"
+            assert "connection reset" not in (job.get("error") or "")
+            with SessionLocal() as db:
+                assert db.query(Job.status).filter(Job.id == job_id).scalar() == "failed"
+        finally:
+            server._jobs.pop(job_id, None)

@@ -10342,6 +10342,26 @@ async def _run_analysis_in_workspace(
         # The exception text (SQL and parameters) stays in the log; the job
         # payload served to the browser gets a generic warning.
         logger.exception(f"DB persistence failed for job {job_id}")
+        if job_id in _jobs and _jobs[job_id].get("status") != "completed":
+            # The error came before the results were ready (the "analyzing" write
+            # is the first database call), so there is nothing to warn about: the
+            # job stayed "analyzing" and the upload page spun forever.
+            message = (
+                "Analysis failed. The server has logged the details "
+                f"(reference {job_id})."
+            )
+            _jobs[job_id]["status"] = "failed"
+            _jobs[job_id]["error"] = message
+            _set_job_progress(job_id, "failed", detail=message)
+            _persist_job(job_id)
+            try:
+                _update_job_status_in_db(job_id, "failed", "Database error during analysis")
+            except SQLAlchemyError:
+                logger.warning("Could not mark job %s failed in DB", job_id)
+            return JSONResponse(
+                status_code=500,
+                content={"error": "Analysis failed. The server has logged the details."},
+            )
         warning = (
             "Results may not be saved to the database. "
             f"The server has logged the details (reference {job_id})."
