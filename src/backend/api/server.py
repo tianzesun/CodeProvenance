@@ -8632,6 +8632,10 @@ def _finalize_ai_detection_job(job_id: str, submissions: dict[str, str]) -> None
         }
         _persist_job(job_id)
         _ensure_job_row_for_ai_detector(job_id, job, len(submissions))
+        # A run filed under an assignment already has a "processing" row, which
+        # the call above leaves alone; it stayed "processing" for good, so the
+        # retention sweep never purged it and the queue counted it as active.
+        _mark_ai_detection_row(job_id, "completed")
         try:
             _persist_ai_detection_results(job_id, ai_detection)
         except Exception:
@@ -8645,6 +8649,23 @@ def _finalize_ai_detection_job(job_id: str, submissions: dict[str, str]) -> None
         logger.exception("AI detection job %s failed", job_id)
         _jobs[job_id]["status"] = "failed"
         _persist_job(job_id)
+        _mark_ai_detection_row(job_id, "failed", "AI detection failed.")
+
+
+def _mark_ai_detection_row(
+    job_id: str, status: str, error_message: str | None = None
+) -> None:
+    """Best-effort status write to an AI-detector job's ``jobs`` row, if it has one.
+
+    Guest jobs (no tenant) never have a row and must not open a database session.
+    """
+    job = _jobs.get(job_id) or {}
+    if not job.get("tenant_id") or job.get("guest"):
+        return
+    try:
+        _update_job_status_in_db(job_id, status, error_message)
+    except SQLAlchemyError:
+        logger.warning("Could not mark ai-detector job %s %s in DB", job_id, status)
 
 
 @app.post("/api/ai-detect")
