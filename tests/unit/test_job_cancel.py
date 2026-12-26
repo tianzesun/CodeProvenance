@@ -201,6 +201,51 @@ class TestJobQueueEndpoint:
         assert mine in returned_ids
         assert theirs not in returned_ids
 
+    def test_queue_counts_only_the_admins_workspace(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The status counters beside the list count the same jobs the list shows."""
+        with SessionLocal() as db:
+            own = _make_tenant(db, "count-own")
+            other = _make_tenant(db, "count-other")
+            own_tenant_id = str(own.id)
+            _make_job(db, own.id, "queued", "co")
+            _make_job(db, other.id, "queued", "cx1")
+            _make_job(db, other.id, "queued", "cx2")
+            _make_job(db, other.id, "failed", "cx3")
+        monkeypatch.setattr(
+            server,
+            "_authenticate_request",
+            lambda *a, **k: {"id": "admin-1", "role": "admin", "tenant_id": own_tenant_id},
+        )
+        client = TestClient(server.app)
+        response = client.get("/api/jobs/queue", cookies=_cookie_jar())
+        assert response.status_code == 200, response.text
+        counts = response.json()["db_counts"]
+        assert counts.get("queued", 0) == 1
+        assert counts.get("failed", 0) == 0
+
+    def test_queue_reports_every_active_job_beyond_the_list_limit(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Kill-all cancels every active job, so the total isn't capped by ``limit``."""
+        with SessionLocal() as db:
+            own = _make_tenant(db, "total-own")
+            own_tenant_id = str(own.id)
+            for n in range(3):
+                _make_job(db, own.id, "queued", f"t{n}")
+        monkeypatch.setattr(
+            server,
+            "_authenticate_request",
+            lambda *a, **k: {"id": "admin-1", "role": "admin", "tenant_id": own_tenant_id},
+        )
+        client = TestClient(server.app)
+        response = client.get("/api/jobs/queue?limit=1", cookies=_cookie_jar())
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert len(body["active_jobs"]) == 1
+        assert body["active_total"] == 3
+
     def test_queue_requires_admin(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Test that professors cannot view the queue."""
         monkeypatch.setattr(server, "_authenticate_request", _fake_professor)
@@ -384,3 +429,86 @@ class TestCancelDuringRun:
     ) -> None:
         """The "analyzing" write overwrote the cancel and the job completed."""
         assert self._run(monkeypatch, tmp_path, True) == ("cancelled", "cancelled")
+
+
+class TestDatabaseErrorDuringRun:
+    """A database error before the run completes ends the job, not an endless spinner."""
+
+    def test_a_database_error_before_completion_marks_the_job_failed(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path
+    ) -> None:
+        from sqlalchemy.exc import OperationalError
+
+        monkeypatch.setattr(server, "REPORTS_DIR", tmp_path / "reports")
+        upload = tmp_path / "upload"
+        upload.mkdir()
+        (upload / "first.py").write_text("def f(x):\n    return x + 1\n")
+        (upload / "second.py").write_text("def g(y):\n    return y * 2\n")
+        with SessionLocal() as db:
+            tenant = _make_tenant(db, "dberr")
+            tenant_id = str(tenant.id)
+            job_id = _make_job(db, tenant.id, "queued", "dberr")
+        real_update = server._update_job_status_in_db
+
+        def flaky_update(jid, status, error_message=None):
+            if status == "analyzing":
+                # The remote database drops the connection at the first write.
+                raise OperationalError("UPDATE jobs", {}, Exception("connection reset"))
+            return real_update(jid, status, error_message)
+
+        monkeypatch.setattr(server, "_update_job_status_in_db", flaky_update)
+        try:
+            server._run_analysis_background(
+                job_id, upload, "C", "A", None, "", 0.5,
+                {"id": None, "tenant_id": tenant_id},
+            )
+            job = server._get_job(job_id)
+            assert job["status"] == "failed"
+            assert "connection reset" not in (job.get("error") or "")
+            with SessionLocal() as db:
+                assert db.query(Job.status).filter(Job.id == job_id).scalar() == "failed"
+        finally:
+            server._jobs.pop(job_id, None)
+
+
+class TestJobRowTimesAreUtc:
+    """Job-row times are written as the instant they happened, whatever the host's zone."""
+
+    @pytest.fixture
+    def toronto_host(self, monkeypatch: pytest.MonkeyPatch):
+        import time
+
+        monkeypatch.setenv("TZ", "America/Toronto")
+        time.tzset()
+        yield
+        monkeypatch.undo()
+        time.tzset()
+
+    @staticmethod
+    def _seconds_from_db_now(column) -> float:
+        from sqlalchemy import func as sa_func
+
+        with SessionLocal() as db:
+            value, db_now = db.query(column, sa_func.now()).filter(
+                Job.id.like("cancel-%")
+            ).one()
+        return abs((db_now - value).total_seconds())
+
+    def test_status_timestamps_are_not_shifted_by_the_host_zone(
+        self, toronto_host
+    ) -> None:
+        """A naive local time was read as UTC: completed_at landed hours early."""
+        with SessionLocal() as db:
+            tenant = _make_tenant(db, "utc-status")
+            job_id = _make_job(db, tenant.id, "processing", "utc-status")
+        server._update_job_status_in_db(job_id, "completed")
+        assert self._seconds_from_db_now(Job.completed_at) < 600
+
+    def test_ai_detector_row_created_at_is_not_shifted(self, toronto_host) -> None:
+        """The queue watchdog read a new job's age as the host's UTC offset."""
+        with SessionLocal() as db:
+            tenant = _make_tenant(db, "utc-ai")
+            tenant_id = str(tenant.id)
+        job_id = f"cancel-utc-ai-{uuid.uuid4().hex[:8]}"
+        server._ensure_job_row_for_ai_detector(job_id, {"tenant_id": tenant_id}, 1)
+        assert self._seconds_from_db_now(Job.created_at) < 600

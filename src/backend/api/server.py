@@ -4540,7 +4540,7 @@ def _update_job_status_in_db(
         if not db_job:
             return
         db_job.status = db_status
-        now = datetime.now()
+        now = datetime.now(timezone.utc)
         if status == "analyzing" and not db_job.started_at:
             db_job.started_at = now
         if status == "completed":
@@ -8601,7 +8601,7 @@ def _ensure_job_row_for_ai_detector(
                     name=job.get("assignment_name") or f"AI Detector {job_id}",
                     status="completed",
                     threshold=0.5,
-                    created_at=datetime.now(),
+                    created_at=datetime.now(timezone.utc),
                     total_submissions=total_submissions,
                 )
             )
@@ -8632,6 +8632,10 @@ def _finalize_ai_detection_job(job_id: str, submissions: dict[str, str]) -> None
         }
         _persist_job(job_id)
         _ensure_job_row_for_ai_detector(job_id, job, len(submissions))
+        # A run filed under an assignment already has a "processing" row, which
+        # the call above leaves alone; it stayed "processing" for good, so the
+        # retention sweep never purged it and the queue counted it as active.
+        _mark_ai_detection_row(job_id, "completed")
         try:
             _persist_ai_detection_results(job_id, ai_detection)
         except Exception:
@@ -8645,6 +8649,23 @@ def _finalize_ai_detection_job(job_id: str, submissions: dict[str, str]) -> None
         logger.exception("AI detection job %s failed", job_id)
         _jobs[job_id]["status"] = "failed"
         _persist_job(job_id)
+        _mark_ai_detection_row(job_id, "failed", "AI detection failed.")
+
+
+def _mark_ai_detection_row(
+    job_id: str, status: str, error_message: str | None = None
+) -> None:
+    """Best-effort status write to an AI-detector job's ``jobs`` row, if it has one.
+
+    Guest jobs (no tenant) never have a row and must not open a database session.
+    """
+    job = _jobs.get(job_id) or {}
+    if not job.get("tenant_id") or job.get("guest"):
+        return
+    try:
+        _update_job_status_in_db(job_id, status, error_message)
+    except SQLAlchemyError:
+        logger.warning("Could not mark ai-detector job %s %s in DB", job_id, status)
 
 
 @app.post("/api/ai-detect")
@@ -9883,7 +9904,7 @@ async def _run_analysis_in_workspace(
                         name=_jobs[job_id].get("assignment_name") or f"Upload {job_id}",
                         status=_db_job_status(_jobs[job_id].get("status", "analyzing")),
                         threshold=_jobs[job_id].get("threshold", 0.5),
-                        created_at=datetime.now(),
+                        created_at=datetime.now(timezone.utc),
                         total_submissions=len(submissions),
                     )
                     db.add(db_job)
@@ -9911,7 +9932,7 @@ async def _run_analysis_in_workspace(
                                     job_id=job_id,
                                     name=sub_name,
                                     file_count=1,
-                                    created_at=datetime.now(),
+                                    created_at=datetime.now(timezone.utc),
                                     student_id=student_id,
                                 )
                             )
@@ -10287,7 +10308,7 @@ async def _run_analysis_in_workspace(
                                         getattr(r, "contributions", {})
                                     ),
                                 },
-                                created_at=datetime.now(),
+                                created_at=datetime.now(timezone.utc),
                             )
                         )
                     db.commit()
@@ -10321,6 +10342,26 @@ async def _run_analysis_in_workspace(
         # The exception text (SQL and parameters) stays in the log; the job
         # payload served to the browser gets a generic warning.
         logger.exception(f"DB persistence failed for job {job_id}")
+        if job_id in _jobs and _jobs[job_id].get("status") != "completed":
+            # The error came before the results were ready (the "analyzing" write
+            # is the first database call), so there is nothing to warn about: the
+            # job stayed "analyzing" and the upload page spun forever.
+            message = (
+                "Analysis failed. The server has logged the details "
+                f"(reference {job_id})."
+            )
+            _jobs[job_id]["status"] = "failed"
+            _jobs[job_id]["error"] = message
+            _set_job_progress(job_id, "failed", detail=message)
+            _persist_job(job_id)
+            try:
+                _update_job_status_in_db(job_id, "failed", "Database error during analysis")
+            except SQLAlchemyError:
+                logger.warning("Could not mark job %s failed in DB", job_id)
+            return JSONResponse(
+                status_code=500,
+                content={"error": "Analysis failed. The server has logged the details."},
+            )
         warning = (
             "Results may not be saved to the database. "
             f"The server has logged the details (reference {job_id})."
@@ -10456,8 +10497,14 @@ async def get_job_queue(request: Request, limit: int = 20):
     counts: dict[str, int] = {}
     try:
         with SessionLocal() as db:
-            rows = db.query(Job.status, func.count()).group_by(Job.status).all()
-            counts = {str(status or "unknown"): int(total) for status, total in rows}
+            scope = sharing.access_scope(db, user)
+            # Counted over the jobs this admin reaches, like the list beside them:
+            # a deployment-wide GROUP BY showed every organization's queue volume.
+            rows = db.query(Job.id, Job.tenant_id, Job.assignment_id, Job.status).all()
+            for row in rows:
+                if _admin_reaches_job_row(row, user, scope):
+                    key = str(row.status or "unknown")
+                    counts[key] = counts.get(key, 0) + 1
     except Exception:
         logger.warning("Queue counts unavailable", exc_info=True)
 
@@ -10498,6 +10545,7 @@ async def get_job_queue(request: Request, limit: int = 20):
         celery_error = f"Worker inspect unavailable: {exc}"
 
     active_jobs: list[dict[str, Any]] = []
+    active_total = 0
     try:
         with SessionLocal() as db:
             scope = sharing.access_scope(db, user)
@@ -10509,7 +10557,11 @@ async def get_job_queue(request: Request, limit: int = 20):
             )
             # Only jobs this admin may open, as everywhere else: the listing named
             # every organization's running analyses.
-            rows = [r for r in rows if _admin_reaches_job_row(r, user, scope)][:limit]
+            rows = [r for r in rows if _admin_reaches_job_row(r, user, scope)]
+            # Cancel-all stops every one of these, so its confirmation needs the
+            # total, not the length of the capped list.
+            active_total = len(rows)
+            rows = rows[:limit]
             now = datetime.now(timezone.utc)
             for row in rows:
                 created = getattr(row, "created_at", None)
@@ -10540,6 +10592,7 @@ async def get_job_queue(request: Request, limit: int = 20):
             "workers": workers,
             "celery_error": celery_error,
             "active_jobs": active_jobs,
+            "active_total": active_total,
             "checked_at": datetime.now(timezone.utc).isoformat(),
         }
     )
@@ -19705,7 +19758,7 @@ def _purge_expired_jobs() -> int:
     with SessionLocal() as db:
         tenants = db.query(Tenant).filter(Tenant.retention_days.isnot(None)).all()
         for tenant in tenants:
-            cutoff = datetime.now() - timedelta(days=tenant.retention_days)
+            cutoff = datetime.now(timezone.utc) - timedelta(days=tenant.retention_days)
             expired_jobs = (
                 db.query(Job)
                 .filter(

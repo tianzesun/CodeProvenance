@@ -510,6 +510,8 @@ interface QueuePayload {
   workers: QueueWorker[];
   celery_error?: string;
   active_jobs: QueueJob[];
+  // Every active job kill-all would cancel; active_jobs is capped at the list limit.
+  active_total: number;
   checked_at: string;
 }
 
@@ -538,6 +540,9 @@ function normalizeQueue(raw: unknown): QueuePayload | null {
       : [],
     celery_error: r.celery_error,
     active_jobs: Array.isArray(r.active_jobs) ? r.active_jobs : [],
+    active_total: Number.isFinite(Number(r.active_total))
+      ? Number(r.active_total)
+      : Array.isArray(r.active_jobs) ? r.active_jobs.length : 0,
     checked_at: r.checked_at ?? '',
   };
 }
@@ -2026,7 +2031,7 @@ export default function SettingsPage() {
                         onClick={() => void killAllJobs()}
                         className="rounded-lg bg-red-600 px-3 py-2 text-xs font-semibold text-white transition hover:bg-red-700"
                       >
-                        Confirm kill all ({queueData?.active_jobs.length ?? 0})
+                        Confirm kill all ({queueData?.active_total ?? 0})
                       </button>
                       <button
                         type="button"
@@ -2040,8 +2045,8 @@ export default function SettingsPage() {
                     <button
                       type="button"
                       onClick={() => { setKillAllArmed(true); setKillMessage(null); }}
-                      disabled={(queueData?.active_jobs.length ?? 0) === 0}
-                      title={(queueData?.active_jobs.length ?? 0) === 0 ? 'No active jobs to cancel' : undefined}
+                      disabled={(queueData?.active_total ?? 0) === 0}
+                      title={(queueData?.active_total ?? 0) === 0 ? 'No active jobs to cancel' : undefined}
                       className="flex shrink-0 items-center gap-2 rounded-lg border border-red-200 dark:border-red-500/20 px-3 py-2 text-xs font-semibold text-red-700 transition hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50 dark:text-red-300 dark:hover:bg-red-500/10"
                     >
                       Kill all

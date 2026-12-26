@@ -98,6 +98,91 @@ class TestFinalizeAIDetectionJob:
             server._jobs.pop("job-bad", None)
 
 
+class TestFinalizeUpdatesTheJobRow:
+    """A run filed under an assignment has a ``jobs`` row; it must leave "processing"."""
+
+    def _seed(self, monkeypatch, tag: str) -> tuple[str, str]:
+        import uuid
+
+        from src.backend.config.database import SessionLocal
+        from src.backend.models.database import Job, Tenant
+
+        monkeypatch.setattr(server, "_persist_job", lambda job_id: None)
+        monkeypatch.setattr(
+            server, "_persist_ai_detection_results", lambda job_id, summary: None
+        )
+        job_id = f"aifin-{tag}-{uuid.uuid4().hex[:8]}"
+        with SessionLocal() as db:
+            tenant = Tenant(
+                name=f"AI Finalize Workspace {tag}",
+                api_key_hash=f"test-hash-{uuid.uuid4().hex}",
+            )
+            db.add(tenant)
+            db.flush()
+            tenant_id = str(tenant.id)
+            # As /api/ai-detect writes it for an assignment-scoped upload.
+            db.add(Job(id=job_id, tenant_id=tenant_id, name="A1", status="processing"))
+            db.commit()
+        server._jobs[job_id] = {
+            "id": job_id,
+            "job_type": "ai_detector",
+            "status": "processing",
+            "tenant_id": tenant_id,
+            "summary": {},
+        }
+        return job_id, tenant_id
+
+    def _cleanup(self, job_id: str, tenant_id: str) -> None:
+        from src.backend.config.database import SessionLocal
+        from src.backend.models.database import Job, Tenant
+
+        server._jobs.pop(job_id, None)
+        with SessionLocal() as db:
+            db.query(Job).filter(Job.id == job_id).delete(synchronize_session=False)
+            db.query(Tenant).filter(Tenant.id == tenant_id).delete(
+                synchronize_session=False
+            )
+            db.commit()
+
+    def _db_job(self, job_id: str):
+        from src.backend.config.database import SessionLocal
+        from src.backend.models.database import Job
+
+        with SessionLocal() as db:
+            return db.query(Job).filter(Job.id == job_id).first()
+
+    def test_completed_run_marks_the_row_completed(self, monkeypatch) -> None:
+        job_id, tenant_id = self._seed(monkeypatch, "ok")
+        monkeypatch.setattr(
+            server,
+            "_build_ai_detection_summary",
+            lambda submissions: {"flagged_count": 0, "highest_score": 0.1, "average_score": 0.1},
+        )
+        try:
+            server._finalize_ai_detection_job(job_id, {"a.py": "x = 1\n" * 30})
+            row = self._db_job(job_id)
+            assert row.status == "completed"
+            assert row.completed_at is not None
+        finally:
+            self._cleanup(job_id, tenant_id)
+
+    def test_failed_run_marks_the_row_failed(self, monkeypatch) -> None:
+        job_id, tenant_id = self._seed(monkeypatch, "bad")
+
+        def boom(submissions):
+            raise RuntimeError("model exploded")
+
+        monkeypatch.setattr(server, "_build_ai_detection_summary", boom)
+        try:
+            server._finalize_ai_detection_job(job_id, {"a.py": "x = 1\n" * 30})
+            row = self._db_job(job_id)
+            assert row.status == "failed"
+            # The row carries a generic message, not the exception text.
+            assert "exploded" not in (row.error_message or "")
+        finally:
+            self._cleanup(job_id, tenant_id)
+
+
 class TestAIDetectionSummaryFailures:
     """Files the detector could not score must not count as real low scores."""
 
