@@ -201,6 +201,51 @@ class TestJobQueueEndpoint:
         assert mine in returned_ids
         assert theirs not in returned_ids
 
+    def test_queue_counts_only_the_admins_workspace(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The status counters beside the list count the same jobs the list shows."""
+        with SessionLocal() as db:
+            own = _make_tenant(db, "count-own")
+            other = _make_tenant(db, "count-other")
+            own_tenant_id = str(own.id)
+            _make_job(db, own.id, "queued", "co")
+            _make_job(db, other.id, "queued", "cx1")
+            _make_job(db, other.id, "queued", "cx2")
+            _make_job(db, other.id, "failed", "cx3")
+        monkeypatch.setattr(
+            server,
+            "_authenticate_request",
+            lambda *a, **k: {"id": "admin-1", "role": "admin", "tenant_id": own_tenant_id},
+        )
+        client = TestClient(server.app)
+        response = client.get("/api/jobs/queue", cookies=_cookie_jar())
+        assert response.status_code == 200, response.text
+        counts = response.json()["db_counts"]
+        assert counts.get("queued", 0) == 1
+        assert counts.get("failed", 0) == 0
+
+    def test_queue_reports_every_active_job_beyond_the_list_limit(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Kill-all cancels every active job, so the total isn't capped by ``limit``."""
+        with SessionLocal() as db:
+            own = _make_tenant(db, "total-own")
+            own_tenant_id = str(own.id)
+            for n in range(3):
+                _make_job(db, own.id, "queued", f"t{n}")
+        monkeypatch.setattr(
+            server,
+            "_authenticate_request",
+            lambda *a, **k: {"id": "admin-1", "role": "admin", "tenant_id": own_tenant_id},
+        )
+        client = TestClient(server.app)
+        response = client.get("/api/jobs/queue?limit=1", cookies=_cookie_jar())
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert len(body["active_jobs"]) == 1
+        assert body["active_total"] == 3
+
     def test_queue_requires_admin(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Test that professors cannot view the queue."""
         monkeypatch.setattr(server, "_authenticate_request", _fake_professor)

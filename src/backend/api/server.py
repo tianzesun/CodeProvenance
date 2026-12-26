@@ -10456,8 +10456,14 @@ async def get_job_queue(request: Request, limit: int = 20):
     counts: dict[str, int] = {}
     try:
         with SessionLocal() as db:
-            rows = db.query(Job.status, func.count()).group_by(Job.status).all()
-            counts = {str(status or "unknown"): int(total) for status, total in rows}
+            scope = sharing.access_scope(db, user)
+            # Counted over the jobs this admin reaches, like the list beside them:
+            # a deployment-wide GROUP BY showed every organization's queue volume.
+            rows = db.query(Job.id, Job.tenant_id, Job.assignment_id, Job.status).all()
+            for row in rows:
+                if _admin_reaches_job_row(row, user, scope):
+                    key = str(row.status or "unknown")
+                    counts[key] = counts.get(key, 0) + 1
     except Exception:
         logger.warning("Queue counts unavailable", exc_info=True)
 
@@ -10498,6 +10504,7 @@ async def get_job_queue(request: Request, limit: int = 20):
         celery_error = f"Worker inspect unavailable: {exc}"
 
     active_jobs: list[dict[str, Any]] = []
+    active_total = 0
     try:
         with SessionLocal() as db:
             scope = sharing.access_scope(db, user)
@@ -10509,7 +10516,11 @@ async def get_job_queue(request: Request, limit: int = 20):
             )
             # Only jobs this admin may open, as everywhere else: the listing named
             # every organization's running analyses.
-            rows = [r for r in rows if _admin_reaches_job_row(r, user, scope)][:limit]
+            rows = [r for r in rows if _admin_reaches_job_row(r, user, scope)]
+            # Cancel-all stops every one of these, so its confirmation needs the
+            # total, not the length of the capped list.
+            active_total = len(rows)
+            rows = rows[:limit]
             now = datetime.now(timezone.utc)
             for row in rows:
                 created = getattr(row, "created_at", None)
@@ -10540,6 +10551,7 @@ async def get_job_queue(request: Request, limit: int = 20):
             "workers": workers,
             "celery_error": celery_error,
             "active_jobs": active_jobs,
+            "active_total": active_total,
             "checked_at": datetime.now(timezone.utc).isoformat(),
         }
     )
