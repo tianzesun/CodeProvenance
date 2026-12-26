@@ -469,3 +469,46 @@ class TestDatabaseErrorDuringRun:
                 assert db.query(Job.status).filter(Job.id == job_id).scalar() == "failed"
         finally:
             server._jobs.pop(job_id, None)
+
+
+class TestJobRowTimesAreUtc:
+    """Job-row times are written as the instant they happened, whatever the host's zone."""
+
+    @pytest.fixture
+    def toronto_host(self, monkeypatch: pytest.MonkeyPatch):
+        import time
+
+        monkeypatch.setenv("TZ", "America/Toronto")
+        time.tzset()
+        yield
+        monkeypatch.undo()
+        time.tzset()
+
+    @staticmethod
+    def _seconds_from_db_now(column) -> float:
+        from sqlalchemy import func as sa_func
+
+        with SessionLocal() as db:
+            value, db_now = db.query(column, sa_func.now()).filter(
+                Job.id.like("cancel-%")
+            ).one()
+        return abs((db_now - value).total_seconds())
+
+    def test_status_timestamps_are_not_shifted_by_the_host_zone(
+        self, toronto_host
+    ) -> None:
+        """A naive local time was read as UTC: completed_at landed hours early."""
+        with SessionLocal() as db:
+            tenant = _make_tenant(db, "utc-status")
+            job_id = _make_job(db, tenant.id, "processing", "utc-status")
+        server._update_job_status_in_db(job_id, "completed")
+        assert self._seconds_from_db_now(Job.completed_at) < 600
+
+    def test_ai_detector_row_created_at_is_not_shifted(self, toronto_host) -> None:
+        """The queue watchdog read a new job's age as the host's UTC offset."""
+        with SessionLocal() as db:
+            tenant = _make_tenant(db, "utc-ai")
+            tenant_id = str(tenant.id)
+        job_id = f"cancel-utc-ai-{uuid.uuid4().hex[:8]}"
+        server._ensure_job_row_for_ai_detector(job_id, {"tenant_id": tenant_id}, 1)
+        assert self._seconds_from_db_now(Job.created_at) < 600

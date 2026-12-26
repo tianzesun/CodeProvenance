@@ -4540,7 +4540,7 @@ def _update_job_status_in_db(
         if not db_job:
             return
         db_job.status = db_status
-        now = datetime.now()
+        now = datetime.now(timezone.utc)
         if status == "analyzing" and not db_job.started_at:
             db_job.started_at = now
         if status == "completed":
@@ -8601,7 +8601,7 @@ def _ensure_job_row_for_ai_detector(
                     name=job.get("assignment_name") or f"AI Detector {job_id}",
                     status="completed",
                     threshold=0.5,
-                    created_at=datetime.now(),
+                    created_at=datetime.now(timezone.utc),
                     total_submissions=total_submissions,
                 )
             )
@@ -9904,7 +9904,7 @@ async def _run_analysis_in_workspace(
                         name=_jobs[job_id].get("assignment_name") or f"Upload {job_id}",
                         status=_db_job_status(_jobs[job_id].get("status", "analyzing")),
                         threshold=_jobs[job_id].get("threshold", 0.5),
-                        created_at=datetime.now(),
+                        created_at=datetime.now(timezone.utc),
                         total_submissions=len(submissions),
                     )
                     db.add(db_job)
@@ -9932,7 +9932,7 @@ async def _run_analysis_in_workspace(
                                     job_id=job_id,
                                     name=sub_name,
                                     file_count=1,
-                                    created_at=datetime.now(),
+                                    created_at=datetime.now(timezone.utc),
                                     student_id=student_id,
                                 )
                             )
@@ -10308,7 +10308,7 @@ async def _run_analysis_in_workspace(
                                         getattr(r, "contributions", {})
                                     ),
                                 },
-                                created_at=datetime.now(),
+                                created_at=datetime.now(timezone.utc),
                             )
                         )
                     db.commit()
@@ -19758,7 +19758,7 @@ def _purge_expired_jobs() -> int:
     with SessionLocal() as db:
         tenants = db.query(Tenant).filter(Tenant.retention_days.isnot(None)).all()
         for tenant in tenants:
-            cutoff = datetime.now() - timedelta(days=tenant.retention_days)
+            cutoff = datetime.now(timezone.utc) - timedelta(days=tenant.retention_days)
             expired_jobs = (
                 db.query(Job)
                 .filter(
