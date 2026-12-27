@@ -247,6 +247,21 @@ def _multiset_jaccard(tokens_a: list[str], tokens_b: list[str]) -> float:
     return intersection / union if union else 0.0
 
 
+def _original_line_span(start: int, end: int, kept: tuple[int, ...]) -> str:
+    """``"start-end"`` in the uploaded file's line numbers.
+
+    ``kept`` holds the original number of each line left after starter code was
+    removed; empty when nothing was removed, so the numbers are already original.
+    """
+    if not kept:
+        return f"{start}-{end}"
+
+    def original(line: int) -> int:
+        return kept[min(max(line, 1), len(kept)) - 1]
+
+    return f"{original(start)}-{original(end)}"
+
+
 def _logic_flow_similarity(code_a: str, code_b: str) -> float:
     """Compare the logic-bearing token stream while ignoring names and imports."""
     return _multiset_jaccard(_logic_flow_tokens(code_a), _logic_flow_tokens(code_b))
@@ -713,6 +728,8 @@ class BatchDetectionService:
                 original_b=code_b,
                 removed_a=frozenset(removed_a.removed_lines),
                 removed_b=frozenset(removed_b.removed_lines),
+                kept_a=removed_a.kept_lines,
+                kept_b=removed_b.kept_lines,
             )
         return removed_a.filtered_source, removed_b.filtered_source, sources
 
@@ -751,19 +768,26 @@ class BatchDetectionService:
         fused = self.fusion.fuse(features, logic_flow=logic_flow)
         final_score, review_hold = self._scored(features, logic_flow, fused, ca, cb)
 
-        # Compute matching blocks for highlighting
+        # Compute matching blocks for highlighting. They are found on the files
+        # without starter lines but reported on the files as uploaded: report.json
+        # paired the original text with the shorter file's line numbers, so every
+        # highlight below a removed handout block landed on the wrong lines.
+        kept_a = alignment_sources.kept_a if alignment_sources else ()
+        kept_b = alignment_sources.kept_b if alignment_sources else ()
         match_result = highlighter.find_matching_segments(ca, cb, fa, fb)
         matching_blocks = [
             {
                 "file_a": fa,
                 "file_b": fb,
-                "lines_a": f"{seg.start_line_a}-{seg.end_line_a}",
-                "lines_b": f"{seg.start_line_b}-{seg.end_line_b}",
+                "lines_a": _original_line_span(seg.start_line_a, seg.end_line_a, kept_a),
+                "lines_b": _original_line_span(seg.start_line_b, seg.end_line_b, kept_b),
                 "similarity": seg.similarity,
                 "clone_type": seg.clone_type.value if seg.clone_type else None,
             }
             for seg in match_result.segments
         ]
+        if alignment_sources is not None:
+            ca, cb = alignment_sources.original_a, alignment_sources.original_b
 
         feature_payload: dict[str, float] = {
             **_learned_inputs(features, logic_flow),

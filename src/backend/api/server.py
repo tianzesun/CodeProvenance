@@ -4850,7 +4850,7 @@ def _persist_report_record(
                 status="completed",
                 file_path=str(file_path),
                 file_size_bytes=file_size,
-                generated_at=datetime.now(),
+                generated_at=datetime.now(timezone.utc),
             )
         )
         db.commit()

@@ -49,6 +49,8 @@ class StarterRemovalResult:
     removed_lines: tuple[int, ...] = field(
         default_factory=tuple
     )  # 1-based line numbers
+    #: The original 1-based line number of each line of ``filtered_source``, in order.
+    kept_lines: tuple[int, ...] = field(default_factory=tuple)
 
 
 class StarterCodeRemover:
@@ -172,11 +174,10 @@ class StarterCodeRemover:
         for i in marked:
             if i + 1 in marked:
                 dropped.update(range(meaningful[i][0] + 1, meaningful[i + 1][0]))
-        kept = [
-            line
-            for number, line in enumerate(lines, 1)
-            if number not in dropped
+        kept_numbers = [
+            number for number in range(1, len(lines) + 1) if number not in dropped
         ]
+        kept = [lines[number - 1] for number in kept_numbers]
         return StarterRemovalResult(
             filtered_source="\n".join(kept),
             removed_line_count=len(removed_numbers),
@@ -186,6 +187,7 @@ class StarterCodeRemover:
             ),
             meaningful_line_count=len(meaningful),
             removed_lines=tuple(sorted(removed_numbers)),
+            kept_lines=tuple(kept_numbers),
         )
 
     def overlap(self, source: str) -> float:

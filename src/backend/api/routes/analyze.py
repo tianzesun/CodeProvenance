@@ -341,6 +341,18 @@ def analyze_submissions(
     # and runs it in-process otherwise, so the API stays up without Redis.
     from src.backend.workers.dispatch import dispatch_analysis as _dispatch_analysis
 
+    # A signed-in person owns the job, as on the dashboard upload. The run got no
+    # user, so the job had no owner and its submitter's own polls were 404. An
+    # API key (role "api", no user id) or a guest keeps the job it had.
+    principal = getattr(request.state, "user", None)
+    run_user = (
+        principal
+        if isinstance(principal, dict)
+        and principal.get("role") != "api"
+        and principal.get("id")
+        and not principal.get("is_guest")
+        else None
+    )
     _dispatch_analysis(
         job_id=str(job.id),
         job_dir=job_dir,
@@ -349,7 +361,7 @@ def analyze_submissions(
         assignment_id=assignment_id,
         assignment_mode=str(options.get("assignment_mode", "")),
         threshold=threshold,
-        current_user=None,
+        current_user=run_user,
         engine_keys_raw="",
         tool_ids_raw="",
         starter_sources=None,

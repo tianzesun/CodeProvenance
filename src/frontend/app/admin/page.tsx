@@ -667,6 +667,15 @@ function approximateTermWindow(name: string, year: number): { start: Date; end: 
   return end > start ? { start, end } : null;
 }
 
+/**
+ * The moment after a term's last day ends. Term dates are whole days parsed to
+ * local midnight, so comparing with the end date itself called a term
+ * "Completed" (and 100% through) for the whole of its last day.
+ */
+function dayAfter(date: Date): Date {
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate() + 1);
+}
+
 /** Status of a term relative to today, plus the window it was derived from. */
 interface TermStatus {
   label: string;
@@ -686,9 +695,10 @@ function termStatus(term: AdminTerm, now: Date): TermStatus {
   const hasAnyDate = Boolean(storedStart || storedEnd);
 
   if (hasBothDates && storedStart && storedEnd) {
-    const span = storedEnd.getTime() - storedStart.getTime();
+    const endsAt = dayAfter(storedEnd);
+    const span = endsAt.getTime() - storedStart.getTime();
     const raw = span > 0 ? ((now.getTime() - storedStart.getTime()) / span) * 100 : 100;
-    const label = now < storedStart ? 'Upcoming' : now > storedEnd ? 'Completed' : 'In session';
+    const label = now < storedStart ? 'Upcoming' : now >= endsAt ? 'Completed' : 'In session';
     return {
       label,
       estimated: false,
@@ -706,10 +716,11 @@ function termStatus(term: AdminTerm, now: Date): TermStatus {
     return { label: 'Dates not set', estimated: true, start: null, end: null, progress: null };
   }
 
-  const span = estimatedWindow.end.getTime() - estimatedWindow.start.getTime();
+  const estimatedEndsAt = dayAfter(estimatedWindow.end);
+  const span = estimatedEndsAt.getTime() - estimatedWindow.start.getTime();
   const raw = span > 0 ? ((now.getTime() - estimatedWindow.start.getTime()) / span) * 100 : 100;
   const label =
-    now < estimatedWindow.start ? 'Upcoming' : now > estimatedWindow.end ? 'Completed' : 'In session';
+    now < estimatedWindow.start ? 'Upcoming' : now >= estimatedEndsAt ? 'Completed' : 'In session';
 
   return {
     label,

@@ -156,6 +156,9 @@ class AlignmentSources:
     original_b: str
     removed_a: frozenset[int]
     removed_b: frozenset[int]
+    #: Original line number of each line left after removal (empty: unknown).
+    kept_a: tuple[int, ...] = ()
+    kept_b: tuple[int, ...] = ()
 
 
 def _ngram_input(code: str, filename: str | None) -> dict[str, str]:

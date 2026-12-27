@@ -239,7 +239,12 @@ def _windowed_chunks(
     yield a second 5-line chunk repeating its last lines, which fed a noisy
     small sample into the burstiness calculation.
     """
-    lines = code.splitlines()
+    # Split at "\n" only, as the results page and the highlighter number lines.
+    # ``splitlines`` also breaks at form feeds and U+2028, so in a file holding
+    # one every later "most predictable region" was reported a line too far down.
+    lines = [line.removesuffix("\r") for line in code.split("\n")]
+    if lines[-1] == "":
+        lines.pop()
     if not lines:
         return []
     # Sanitise the configuration (it comes from a YAML file): a window below 1

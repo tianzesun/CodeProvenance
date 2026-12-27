@@ -155,3 +155,47 @@ def test_a_malformed_or_unknown_assignment_is_refused(
 
 def test_no_assignment_is_still_fine(monkeypatch) -> None:
     assert _analyze(monkeypatch, API_KEY, None) is None
+
+
+def _dispatched_user(monkeypatch, tmp_path, user):
+    """Run POST /api/v1/analyze to dispatch; return the user handed to the run."""
+    from src.backend.workers import dispatch
+
+    monkeypatch.setattr(analyze, "get_current_tenant", lambda request: "t1")
+    monkeypatch.setattr(analyze.rate_limiter, "check_rate_limit", lambda *a: None)
+    monkeypatch.setattr(analyze, "set_tenant_context", lambda db, tenant_id: None)
+    monkeypatch.setattr(server, "REPORTS_DIR", tmp_path)
+    monkeypatch.setattr(
+        analyze.JobService,
+        "create_job",
+        staticmethod(lambda **kwargs: types.SimpleNamespace(id=JOB_ID)),
+    )
+    monkeypatch.setattr(
+        analyze.SubmissionService,
+        "create_submission",
+        staticmethod(lambda **kwargs: types.SimpleNamespace(id=uuid.uuid4())),
+    )
+    seen: list[object] = []
+    monkeypatch.setattr(
+        dispatch, "dispatch_analysis", lambda **kwargs: seen.append(kwargs["current_user"])
+    )
+    body = {
+        "submissions": [
+            {"name": "a.py", "content": "print(1)"},
+            {"name": "b.py", "content": "print(2)"},
+        ]
+    }
+    analyze.analyze_submissions(_request(user), body, db=None)
+    return seen[0]
+
+
+def test_a_signed_in_person_owns_the_job_they_submit(monkeypatch, tmp_path) -> None:
+    """The run had no user, so the job had no owner and its submitter got 404."""
+    dispatched = _dispatched_user(monkeypatch, tmp_path, OWNER)
+    assert dispatched is not None and dispatched["id"] == OWNER["id"]
+    job = {"id": str(JOB_ID), "owner_user_id": dispatched["id"]}
+    assert server._job_is_accessible(job, OWNER)
+
+
+def test_an_api_key_job_still_has_no_person_owner(monkeypatch, tmp_path) -> None:
+    assert _dispatched_user(monkeypatch, tmp_path, API_KEY) is None
