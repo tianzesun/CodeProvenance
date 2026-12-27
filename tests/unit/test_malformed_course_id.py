@@ -56,3 +56,28 @@ def test_academic_endpoints_answer_404_for_a_malformed_id(monkeypatch, method, p
         method, path, json={"workspace": False, "user_ids": []}
     )
     assert response.status_code == 404, response.text
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "body"),
+    [
+        ("PUT", "/api/courses/abc", {"name": "Intro to Programming"}),
+        ("POST", "/api/courses/abc/enrollments", {"student_id": str(uuid.uuid4())}),
+        ("GET", "/api/students/abc", None),
+    ],
+)
+def test_more_academic_endpoints_answer_404_for_a_malformed_id(
+    monkeypatch, method, path, body
+) -> None:
+    """Editing a course, enrolling a student or opening a student from a bad link was a 500."""
+    response = _client(monkeypatch, _ADMIN).request(method, path, json=body)
+    assert response.status_code == 404, response.text
+
+
+def test_a_term_id_that_is_not_an_id_is_term_not_found(monkeypatch) -> None:
+    """A term label sent as ``term_id`` reached the terms table's UUID column."""
+    response = _client(monkeypatch, _ADMIN).post(
+        "/api/courses", json={"name": "Intro to Programming", "term_id": "Fall 2026"}
+    )
+    assert response.status_code == 404, response.text
+    assert response.json()["detail"] == "Term not found"

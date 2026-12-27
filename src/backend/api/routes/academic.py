@@ -502,6 +502,7 @@ def resolve_course_term(
             to another organization.
     """
     if term_id:
+        _require_uuid(term_id, "Term")
         term = db.query(Term).filter(Term.id == term_id).first()
         if not term:
             raise HTTPException(status_code=404, detail="Term not found")
@@ -1021,6 +1022,7 @@ async def update_course_by_id(
     current_user: dict = Depends(require_course_write),
 ):
     """Update a course by ID (admin-only, scoped to the caller's org)."""
+    _require_uuid(course_id, "Course")
     org_id = current_user.get("organization_id")
     if not org_id:
         raise HTTPException(
@@ -1336,6 +1338,7 @@ async def get_student(
     current_user: dict = Depends(get_current_tenant),
 ):
     """Get student by ID (scoped to the caller's own organization)."""
+    _require_uuid(student_id, "Student")
     student = db.query(Student).filter(Student.id == student_id).first()
     if not student:
         raise HTTPException(status_code=404, detail="Student not found")
@@ -1366,12 +1369,14 @@ async def enroll_student(
     current_user: dict = Depends(require_roster_write),
 ):
     """Enroll a student in a course (admin-only: assigning users is registry work)."""
+    _require_uuid(course_id, "Course")
     course = db.query(Course).filter(Course.id == course_id).first()
     if not course:
         raise HTTPException(status_code=404, detail="Course not found")
 
     _require_course_in_caller_org(course, current_user)
 
+    _require_uuid(enrollment_data.student_id, "Student")
     student = db.query(Student).filter(Student.id == enrollment_data.student_id).first()
     # A student from another organization must not be enrollable here.
     if not student or str(student.organization_id) != str(course.organization_id):
