@@ -135,8 +135,11 @@ def test_java_starter_with_comments_is_removed(monkeypatch):
             threshold=0.5, starter_sources=[JAVA_STARTER], infer_common_code=infer
         ).compare_all_pairs(submissions)[0]
 
-        assert "sc.nextInt()" not in result.code_a, infer
-        assert "Scanner sc" not in result.code_b, infer
+        # The pair keeps the uploaded files; the handout's lines are not matched.
+        handout_lines = len(JAVA_HANDOUT.splitlines())
+        for block in result.matching_blocks:
+            for key in ("lines_a", "lines_b"):
+                assert int(block[key].split("-")[0]) > handout_lines, (infer, block)
 
 
 def test_class_language_follows_the_most_common_extension():
