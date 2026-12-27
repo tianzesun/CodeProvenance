@@ -100,10 +100,14 @@ def test_term_sort_key_places_unknown_seasons_last() -> None:
     assert TERM_SEASON_RANK["fall"] == TERM_SEASON_RANK["autumn"]
 
 
+#: Term ids are UUIDs; anything else is "Term not found" before the lookup.
+REGISTRY_TERM_ID = "7d1c2a9e-4b6f-4c2d-9a8e-3f5b6c7d8e9f"
+
+
 def test_resolve_term_uses_term_id_and_mirrors_name_and_year() -> None:
     """A term_id wins, and the course's term/year mirror the registry entry."""
     db = _FakeDb(_term("Fall", 2026))
-    term_id, name, year = resolve_course_term(db, ORG_ID, "term-id", "ignored", 1999)
+    term_id, name, year = resolve_course_term(db, ORG_ID, REGISTRY_TERM_ID, "ignored", 1999)
     assert term_id == "term-Fall-2026"
     assert name == "Fall"
     assert year == 2026
@@ -121,7 +125,7 @@ def test_resolve_term_rejects_term_from_another_org() -> None:
     """A term_id owned by a different organization is a 403."""
     db = _FakeDb(_term("Fall", 2026, organization_id="other-org"))
     with pytest.raises(HTTPException) as exc:
-        resolve_course_term(db, ORG_ID, "t1", None, None)
+        resolve_course_term(db, ORG_ID, REGISTRY_TERM_ID, None, None)
     assert exc.value.status_code == 403
 
 
