@@ -512,3 +512,39 @@ class TestJobRowTimesAreUtc:
         job_id = f"cancel-utc-ai-{uuid.uuid4().hex[:8]}"
         server._ensure_job_row_for_ai_detector(job_id, {"tenant_id": tenant_id}, 1)
         assert self._seconds_from_db_now(Job.created_at) < 600
+
+    def test_worker_start_failure_failed_at_is_not_shifted(self, toronto_host) -> None:
+        """A worker that cannot load the server stamped failed_at in host time."""
+        from src.backend.workers.analysis_tasks import _mark_failed_without_server
+
+        with SessionLocal() as db:
+            tenant = _make_tenant(db, "utc-worker")
+            job_id = _make_job(db, tenant.id, "queued", "utc-worker")
+        _mark_failed_without_server(job_id)
+        assert self._seconds_from_db_now(Job.failed_at) < 600
+
+    def test_report_record_generated_at_is_not_shifted(self, toronto_host) -> None:
+        """The job's report list showed each report as generated hours earlier."""
+        from sqlalchemy import func as sa_func
+
+        from src.backend.models.database import Report
+
+        with SessionLocal() as db:
+            tenant = _make_tenant(db, "utc-report")
+            tenant_id = str(tenant.id)
+            job_id = _make_job(db, tenant.id, "completed", "utc-report")
+        try:
+            server._persist_report_record(
+                job_id, "originality", "pdf", "/nonexistent/report.pdf", tenant_id
+            )
+            with SessionLocal() as db:
+                value, db_now = db.query(
+                    Report.generated_at, sa_func.now()
+                ).filter(Report.job_id == job_id).one()
+            assert abs((db_now - value).total_seconds()) < 600
+        finally:
+            with SessionLocal() as db:
+                db.query(Report).filter(Report.job_id == job_id).delete(
+                    synchronize_session=False
+                )
+                db.commit()

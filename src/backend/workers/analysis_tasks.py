@@ -19,7 +19,7 @@ import asyncio
 import json
 import logging
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -44,7 +44,7 @@ def _mark_failed_without_server(job_id: str) -> None:
             db_job = db.query(Job).filter(Job.id == job_id).first()
             if db_job is not None:
                 db_job.status = "failed"
-                db_job.failed_at = datetime.now()
+                db_job.failed_at = datetime.now(timezone.utc)
                 db_job.error_message = message
                 db.commit()
     except Exception:
