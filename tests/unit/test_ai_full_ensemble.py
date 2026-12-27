@@ -128,6 +128,17 @@ class TestPerplexityScorer:
         assert chunks[0]["start_line"] == 1
         assert chunks[1]["start_line"] == chunks[0]["end_line"] + 1 - 5
 
+    def test_chunk_line_numbers_ignore_form_feeds(self) -> None:
+        """``splitlines`` broke at a form feed, so later regions were a line too far down."""
+        lines = [f"value_{i} = {i}" for i in range(1, 61)]
+        lines[4] += "\x0c"  # a page break at the end of line 5
+        code = "\r\n".join(lines) + "\r\n"
+        chunks = _windowed_chunks(code, window=20, overlap=5)
+        assert chunks[-1]["end_line"] == 60
+        for chunk in chunks:
+            first = chunk["lines"].split("\n")[0]
+            assert first == lines[chunk["start_line"] - 1]
+
     def test_burstiness_and_perplexity_are_bounded(self) -> None:
         scorer = PerplexityScorer()
         scorer.train([PYTHON_SAMPLE, AI_STYLE, HUMAN_STYLE])
