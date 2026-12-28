@@ -15950,7 +15950,7 @@ async def download_report_pdf(job_id: str, request: Request):
     Checks the reports table for a cached PDF first. If not found, generates
     a new one, saves to disk, tracks in DB, and serves.
     """
-    _require_job_access(job_id, request)
+    job = _require_job_access(job_id, request)
 
     # Check for cached PDF
     cached = _resolve_cached_report(job_id, "originality", "pdf")
@@ -16015,7 +16015,10 @@ async def download_report_pdf(job_id: str, request: Request):
             logger.warning("Failed to write PDF to disk for %s: %s", job_id, write_err)
         else:
             try:
-                _persist_report_record(job_id, "originality", "pdf", str(pdf_path))
+                # The job's tenant: without it the row went to the first tenant.
+                _persist_report_record(
+                    job_id, "originality", "pdf", str(pdf_path), job.get("tenant_id")
+                )
             except SQLAlchemyError:
                 logger.warning("Failed to cache PDF report record for job %s", job_id)
 
@@ -16136,13 +16139,20 @@ async def download_report_csv(job_id: str, request: Request):
 
     # Cache CSV to disk and track in DB
     csv_path = REPORTS_DIR / job_id / f"report_{job_id}.csv"
+    # Rebuilt on every download into the same file, so it is catalogued once;
+    # each export used to add another row to the job's report list.
+    already_catalogued = _resolve_cached_report(job_id, "originality", "csv")
     try:
         _atomic_write(csv_path, csv_bytes)
     except Exception as write_err:
         logger.warning("Failed to write CSV to disk for %s: %s", job_id, write_err)
     else:
         try:
-            _persist_report_record(job_id, "originality", "csv", str(csv_path))
+            if not already_catalogued:
+                # The job's tenant: without it the row went to the first tenant.
+                _persist_report_record(
+                    job_id, "originality", "csv", str(csv_path), job.get("tenant_id")
+                )
         except SQLAlchemyError:
             logger.warning("Failed to cache CSV report record for job %s", job_id)
 
