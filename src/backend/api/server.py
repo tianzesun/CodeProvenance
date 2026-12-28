@@ -642,7 +642,7 @@ def _note_skipped_file(skipped: list[dict[str, str]] | None, name: str) -> None:
     """
     if skipped is None:
         return
-    # Backslashes too: PowerShell's Compress-Archive stores ``alice\\.DS_Store``.
+    # Backslashes too: PowerShell's Compress-Archive stores ``alice\.DS_Store``.
     if PathLib(name.replace("\\", "/")).name.lower() in OS_METADATA_FILE_NAMES:
         return
     display = "/".join(part for part in PathLib(name).parts if part not in {"", ".", "..", "/"})
@@ -709,7 +709,15 @@ def _check_submission_size(filename: str, content: bytes) -> str | None:
             f"exceeds the {settings.MAX_FILE_SIZE_MB} MB per-file limit."
         )
 
-    line_count = content.count(b"\n") + (0 if content.endswith(b"\n") else 1)
+    # Lone carriage returns (old Mac line endings) are line breaks too, as
+    # _decode_submission reads them; counting only "\n" let such a file of any
+    # length through as one line.
+    line_count = (
+        content.count(b"\n")
+        + content.count(b"\r")
+        - content.count(b"\r\n")
+        + (0 if content.endswith((b"\n", b"\r")) else 1)
+    )
     if line_count > settings.MAX_FILE_LINES:
         return (
             f"File '{filename}' has {line_count:,} lines, which exceeds the "

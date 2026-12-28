@@ -77,6 +77,24 @@ class TestSubmissionSizeGuard:
         oversized = b"x = 1\n" * limit + b"x = 1"
         assert server._check_submission_size("edge.py", oversized) is not None
 
+    def test_old_mac_line_endings_count_as_lines(self) -> None:
+        """A CR-only file is read as many lines, so it is counted as many lines.
+
+        Only "\\n" was counted, so a file of any length with lone carriage
+        returns passed the limit as one line.
+        """
+        limit = settings.MAX_FILE_LINES
+        oversized = b"x = 1\r" * (limit + 1)
+        error = server._check_submission_size("mac.py", oversized)
+        assert error is not None
+        assert f"{limit + 1:,} lines" in error
+
+    def test_crlf_lines_are_counted_once(self) -> None:
+        """Windows line endings are one line each, not two."""
+        limit = settings.MAX_FILE_LINES
+        assert server._check_submission_size("win.py", b"x = 1\r\n" * limit) is None
+        assert server._check_submission_size("win.py", b"x = 1\r\n" * (limit + 1))
+
 
 class TestSubmissionCountGuard:
     """``MAX_FILES_PER_JOB`` is enforced rather than merely advertised."""
