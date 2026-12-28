@@ -12,12 +12,29 @@ from html import escape
 from typing import Any
 
 from src.backend.infrastructure.integrity_assessment_report import (
+    CRITICAL_MIN,
+    HIGH_MIN,
+    LOW_MIN,
+    MODERATE_MIN,
     PLAGIARISM_TYPES,
     RISK_LEVELS,
     IntegrityAssessmentReport,
 )
 
 logger = logging.getLogger(__name__)
+
+
+def _score_risk_level(score: float) -> str:
+    """The report's risk level (a ``RISK_LEVELS`` key) for one similarity score."""
+    if score >= CRITICAL_MIN:
+        return "critical"
+    if score >= HIGH_MIN:
+        return "high"
+    if score >= MODERATE_MIN:
+        return "moderate"
+    if score >= LOW_MIN:
+        return "low"
+    return "clean"
 
 
 def render_integrity_report_html(report: IntegrityAssessmentReport) -> str:
@@ -295,12 +312,9 @@ def _build_similarity_analysis(report: IntegrityAssessmentReport) -> str:
     pair_rows = ""
     for i, pr in enumerate(report.pair_results[:20]):
         score_pct = f"{pr.overall_score:.1%}"
-        score_color = (
-            "#dc2626" if pr.overall_score >= 0.7 else
-            "#ea580c" if pr.overall_score >= 0.5 else
-            "#d97706" if pr.overall_score >= 0.3 else
-            "#16a34a"
-        )
+        # The report's own risk level for the score, so the table agrees with
+        # the cover (0.7 / 0.5 / 0.3 made a "high" 0.72 pair red, a "low" 0.32 amber).
+        score_color = RISK_LEVELS[_score_risk_level(pr.overall_score)]["color"]
         pair_rows += f"""
       <tr>
         <td style="font-weight:600">{escape(pr.file_a)}</td>
