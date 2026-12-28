@@ -187,3 +187,30 @@ def test_empty_files_join_the_job_skipped_list() -> None:
     }
     assert server._merge_skipped_files(None, empty) == {"count": 1, "files": empty}
     assert server._merge_skipped_files(None, []) is None
+
+
+def test_os_metadata_files_are_not_listed_as_skipped(tmp_path) -> None:
+    """Finder and Explorer metadata is not student work, so it is not named.
+
+    ``.DS_Store`` (one per folder a Mac zipped), ``Thumbs.db`` and
+    ``desktop.ini`` were listed as files that "were not compared", pushing real
+    skipped files out of the names the results page shows.
+    """
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as zf:
+        zf.writestr(".DS_Store", b"\x00\x00\x00\x01Bud1")
+        zf.writestr("alice/.DS_Store", b"\x00\x00\x00\x01Bud1")
+        zf.writestr("alice/main.py", CODE)
+        zf.writestr("bob/main.py", CODE.replace("values", "items"))
+        zf.writestr("bob/Thumbs.db", b"\xd0\xcf\x11\xe0")
+        zf.writestr("bob\\Desktop.ini", "[.ShellClassInfo]\n")
+        zf.writestr("carol/main.mjs", "export const x = 1;\n")
+    archive = tmp_path / "upload.zip"
+    archive.write_bytes(buffer.getvalue())
+    out = tmp_path / "out"
+    out.mkdir()
+    skipped: list[dict[str, str]] = []
+
+    server._extract_zip(archive, out, skipped=skipped)
+
+    assert skipped == [{"path": "carol/main.mjs", "reason": "unsupported_type"}]

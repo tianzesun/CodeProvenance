@@ -628,6 +628,9 @@ def _is_code_file(filename: str) -> bool:
 NESTED_ARCHIVE_EXTENSIONS = {".zip", ".tar", ".gz", ".tgz", ".bz2", ".xz", ".7z", ".rar"}
 #: How many skipped file names a job keeps; the count stays exact beyond it.
 MAX_SKIPPED_FILES_LISTED = 100
+#: Folder metadata macOS Finder and Windows Explorer write (lowercase). It is not
+#: student work, so it is not named among the files that were not compared.
+OS_METADATA_FILE_NAMES = {".ds_store", "thumbs.db", "desktop.ini"}
 
 
 def _note_skipped_file(skipped: list[dict[str, str]] | None, name: str) -> None:
@@ -638,6 +641,9 @@ def _note_skipped_file(skipped: list[dict[str, str]] | None, name: str) -> None:
         name: The file's path inside the upload, as the professor named it.
     """
     if skipped is None:
+        return
+    # Backslashes too: PowerShell's Compress-Archive stores ``alice\\.DS_Store``.
+    if PathLib(name.replace("\\", "/")).name.lower() in OS_METADATA_FILE_NAMES:
         return
     display = "/".join(part for part in PathLib(name).parts if part not in {"", ".", "..", "/"})
     suffix = PathLib(name).suffix.lower()
