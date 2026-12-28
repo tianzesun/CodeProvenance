@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from src.backend.engines.similarity.code_matching import CodeHighlighter
+from src.backend.engines.similarity.fp_baseline import REVIEW_BAND_CUTOFF
 
 logger = logging.getLogger(__name__)
 
@@ -80,7 +81,9 @@ class ReportGenerator:
             risk_color = "#ea580c"
             risk_label = "High Risk"
             risk_bg = "#fff7ed"
-        elif top_score >= 0.40:
+        elif top_score >= REVIEW_BAND_CUTOFF:
+            # The review band; at 0.40 a 0.37 pair read "Low Risk" in green
+            # while the same report asked for instructor review.
             risk_color = "#d97706"
             risk_label = "Medium Risk"
             risk_bg = "#fffbeb"
@@ -571,7 +574,7 @@ class ReportGenerator:
                 else (
                     "#ea580c"
                     if score >= 0.65
-                    else "#d97706" if score >= 0.40 else "#16a34a"
+                    else "#d97706" if score >= REVIEW_BAND_CUTOFF else "#16a34a"
                 )
             )
             rows.append(

@@ -628,6 +628,9 @@ def _is_code_file(filename: str) -> bool:
 NESTED_ARCHIVE_EXTENSIONS = {".zip", ".tar", ".gz", ".tgz", ".bz2", ".xz", ".7z", ".rar"}
 #: How many skipped file names a job keeps; the count stays exact beyond it.
 MAX_SKIPPED_FILES_LISTED = 100
+#: Folder metadata macOS Finder and Windows Explorer write (lowercase). It is not
+#: student work, so it is not named among the files that were not compared.
+OS_METADATA_FILE_NAMES = {".ds_store", "thumbs.db", "desktop.ini"}
 
 
 def _note_skipped_file(skipped: list[dict[str, str]] | None, name: str) -> None:
@@ -638,6 +641,9 @@ def _note_skipped_file(skipped: list[dict[str, str]] | None, name: str) -> None:
         name: The file's path inside the upload, as the professor named it.
     """
     if skipped is None:
+        return
+    # Backslashes too: PowerShell's Compress-Archive stores ``alice\.DS_Store``.
+    if PathLib(name.replace("\\", "/")).name.lower() in OS_METADATA_FILE_NAMES:
         return
     display = "/".join(part for part in PathLib(name).parts if part not in {"", ".", "..", "/"})
     suffix = PathLib(name).suffix.lower()
@@ -703,7 +709,15 @@ def _check_submission_size(filename: str, content: bytes) -> str | None:
             f"exceeds the {settings.MAX_FILE_SIZE_MB} MB per-file limit."
         )
 
-    line_count = content.count(b"\n") + (0 if content.endswith(b"\n") else 1)
+    # Lone carriage returns (old Mac line endings) are line breaks too, as
+    # _decode_submission reads them; counting only "\n" let such a file of any
+    # length through as one line.
+    line_count = (
+        content.count(b"\n")
+        + content.count(b"\r")
+        - content.count(b"\r\n")
+        + (0 if content.endswith((b"\n", b"\r")) else 1)
+    )
     if line_count > settings.MAX_FILE_LINES:
         return (
             f"File '{filename}' has {line_count:,} lines, which exceeds the "
@@ -2699,14 +2713,26 @@ def _student_folder_depth(paths: list[PathLib]) -> int:
     The wrapper is found one level at a time, so a loose file at any wrapper
     level is handled. Only the top level used to be: ``rubric.py`` beside
     ``submissions/A1/<student>/`` still joined the class into one ``A1.py``.
+
+    A single folder beside loose files can still be one student's project with
+    subfolders (``alice/src/main.py`` beside ``bob.py``). When the walk runs out
+    of folders without finding students, it goes back to the first level that
+    had loose files. It used to stop at ``alice/src``, splitting that project's
+    files into separate submissions compared against each other.
     """
     depth = 0
+    loose_depth: int | None = None  # first level with loose files
     inside = list(paths)  # files under the wrapper found so far
     while True:
         nested = [path for path in inside if len(path.parts) > depth + 1]
-        if len({path.parts[depth] for path in nested}) != 1:
+        folder_names = {path.parts[depth] for path in nested}
+        if not folder_names and loose_depth is not None:
+            return loose_depth
+        if len(folder_names) != 1:
             return depth
         has_loose_files = len(nested) < len(inside)
+        if has_loose_files and loose_depth is None:
+            loose_depth = depth
         if has_loose_files and not any(len(path.parts) > depth + 2 for path in nested):
             return depth
         inside = nested
@@ -15924,7 +15950,7 @@ async def download_report_pdf(job_id: str, request: Request):
     Checks the reports table for a cached PDF first. If not found, generates
     a new one, saves to disk, tracks in DB, and serves.
     """
-    _require_job_access(job_id, request)
+    job = _require_job_access(job_id, request)
 
     # Check for cached PDF
     cached = _resolve_cached_report(job_id, "originality", "pdf")
@@ -15989,7 +16015,10 @@ async def download_report_pdf(job_id: str, request: Request):
             logger.warning("Failed to write PDF to disk for %s: %s", job_id, write_err)
         else:
             try:
-                _persist_report_record(job_id, "originality", "pdf", str(pdf_path))
+                # The job's tenant: without it the row went to the first tenant.
+                _persist_report_record(
+                    job_id, "originality", "pdf", str(pdf_path), job.get("tenant_id")
+                )
             except SQLAlchemyError:
                 logger.warning("Failed to cache PDF report record for job %s", job_id)
 
@@ -16110,13 +16139,20 @@ async def download_report_csv(job_id: str, request: Request):
 
     # Cache CSV to disk and track in DB
     csv_path = REPORTS_DIR / job_id / f"report_{job_id}.csv"
+    # Rebuilt on every download into the same file, so it is catalogued once;
+    # each export used to add another row to the job's report list.
+    already_catalogued = _resolve_cached_report(job_id, "originality", "csv")
     try:
         _atomic_write(csv_path, csv_bytes)
     except Exception as write_err:
         logger.warning("Failed to write CSV to disk for %s: %s", job_id, write_err)
     else:
         try:
-            _persist_report_record(job_id, "originality", "csv", str(csv_path))
+            if not already_catalogued:
+                # The job's tenant: without it the row went to the first tenant.
+                _persist_report_record(
+                    job_id, "originality", "csv", str(csv_path), job.get("tenant_id")
+                )
         except SQLAlchemyError:
             logger.warning("Failed to cache CSV report record for job %s", job_id)
 

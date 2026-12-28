@@ -218,6 +218,36 @@ def test_student_folder_grouping_is_unchanged(tmp_path, layout, expected) -> Non
     assert sorted(server._read_files_from_dir(tmp_path)) == expected
 
 
+@pytest.mark.parametrize(
+    ("layout", "expected"),
+    [
+        (
+            ["alice/src/main.py", "alice/src/util.py", "bob.py", "carol.py"],
+            ["alice.py", "bob.py", "carol.py"],
+        ),
+        (
+            ["A1/alice/src/main.py", "A1/alice/src/util.py", "A1/bob.py"],
+            ["A1__bob.py", "alice.py"],
+        ),
+    ],
+)
+def test_one_project_folder_beside_loose_students_is_one_student(
+    tmp_path, layout, expected
+) -> None:
+    """A lone student folder with subfolders, beside classmates' loose files.
+
+    The walk followed the only folder down past the loose files and found no
+    students, so the project's files were split into separate submissions
+    compared against each other.
+    """
+    for index, rel in enumerate(layout):
+        path = tmp_path / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"def solve():\n    return {index}\n")
+
+    assert sorted(server._read_files_from_dir(tmp_path)) == expected
+
+
 def test_student_working_in_a_starter_folder_is_kept(tmp_path) -> None:
     """Only the job's top-level ``starter/`` is reserved for the handout."""
     (tmp_path / "starter").mkdir()

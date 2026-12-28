@@ -70,7 +70,9 @@ def test_csv_export_shows_decisions_made_after_an_earlier_download(
     monkeypatch.setattr(
         server,
         "_persist_report_record",
-        lambda job_id, report_type, fmt, path: cached.__setitem__(fmt, path),
+        lambda job_id, report_type, fmt, path, tenant_id=None: cached.__setitem__(
+            fmt, path
+        ),
     )
     monkeypatch.setattr(
         server,
