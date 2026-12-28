@@ -2699,14 +2699,26 @@ def _student_folder_depth(paths: list[PathLib]) -> int:
     The wrapper is found one level at a time, so a loose file at any wrapper
     level is handled. Only the top level used to be: ``rubric.py`` beside
     ``submissions/A1/<student>/`` still joined the class into one ``A1.py``.
+
+    A single folder beside loose files can still be one student's project with
+    subfolders (``alice/src/main.py`` beside ``bob.py``). When the walk runs out
+    of folders without finding students, it goes back to the first level that
+    had loose files. It used to stop at ``alice/src``, splitting that project's
+    files into separate submissions compared against each other.
     """
     depth = 0
+    loose_depth: int | None = None  # first level with loose files
     inside = list(paths)  # files under the wrapper found so far
     while True:
         nested = [path for path in inside if len(path.parts) > depth + 1]
-        if len({path.parts[depth] for path in nested}) != 1:
+        folder_names = {path.parts[depth] for path in nested}
+        if not folder_names and loose_depth is not None:
+            return loose_depth
+        if len(folder_names) != 1:
             return depth
         has_loose_files = len(nested) < len(inside)
+        if has_loose_files and loose_depth is None:
+            loose_depth = depth
         if has_loose_files and not any(len(path.parts) > depth + 2 for path in nested):
             return depth
         inside = nested
