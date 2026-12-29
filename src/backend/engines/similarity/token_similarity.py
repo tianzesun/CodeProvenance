@@ -25,7 +25,8 @@ logger = logging.getLogger(__name__)
 #: ``SequenceMatcher`` is quadratic; evidence is only extracted from this much text.
 MAX_EVIDENCE_CHARS = 20_000
 _PUNCTUATION = frozenset("()[]{}:;,.")
-_IDENT_START = re.compile(r"[A-Za-z_$]")
+# Any letter, not only ASCII, so accented names are renamed like the others.
+_IDENT_START = re.compile(r"[^\W\d]|\$")
 
 
 class TokenSimilarity(BaseSimilarityAlgorithm):
@@ -252,8 +253,11 @@ class TokenSimilarity(BaseSimilarityAlgorithm):
         if "raw" in parsed:
             raw = parsed["raw"] or ""
             language = parsed.get("language")
+            # The language picks the comment style, so it is part of the key: the
+            # same text scanned as Java and as an unnamed file tokenises differently.
+            key = f"{language}\0{raw}" if language else raw
             return self._token_cache.get_or_compute(
-                raw, lambda text: self._tokenize_cached(text, language)
+                key, lambda _key: self._tokenize_cached(raw, language)
             )
         return []
 

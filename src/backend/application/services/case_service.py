@@ -139,11 +139,17 @@ class CaseService:
             )
         return case
 
-    def link_result(self, case_id: uuid.UUID, result_id: uuid.UUID) -> CaseResultLink:
+    def link_result(
+        self,
+        case_id: uuid.UUID,
+        result_id: uuid.UUID,
+        linked_by: uuid.UUID | None = None,
+    ) -> CaseResultLink:
         """Link a similarity result to a case (idempotent).
 
         Linking the same result again returns the existing link: the database
         lacks the model's unique constraint, so duplicates were stored.
+        ``linked_by`` is recorded on the timeline event as its actor.
         """
         existing = (
             self.db.execute(
@@ -169,6 +175,8 @@ class CaseService:
 
         self.timeline.create_event(
             case_id=case_id,
+            # The case record names who did each step; this one named nobody.
+            user_id=linked_by,
             event_type=TimelineEventType.RESULT_LINKED,
             title="Result Linked",
             description=f"Linked result {result_id}",

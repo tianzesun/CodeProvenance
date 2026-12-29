@@ -400,3 +400,19 @@ def test_a_shared_case_hides_pairs_from_an_analysis_the_viewer_cannot_open(
                 ResourceShare.resource_id == case_id,
             ).delete(synchronize_session=False)
             db.commit()
+
+
+def test_the_timeline_records_who_linked_a_result(client, seeded) -> None:
+    """Every other case event names its actor; a linked result named nobody."""
+    case_id = _new_case(client)
+    linked = client.post(
+        f"/api/cases/{case_id}/link", json={"result_id": seeded["result_mine"]}
+    )
+    assert linked.status_code == 201, linked.text
+    from_pair = _open_pair(client, seeded["job_mine"]).json()["case"]["id"]
+
+    for opened in (case_id, from_pair):
+        events = client.get(f"/api/cases/{opened}/timeline").json()
+        link_events = [e for e in events if e.get("title") == "Result Linked"]
+        assert len(link_events) == 1
+        assert link_events[0]["user_id"] == seeded["user"]
