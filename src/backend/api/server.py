@@ -6773,6 +6773,11 @@ async def update_user(request: Request, user_id: str):
     if membership is not None and not isinstance(membership, bool):
         raise HTTPException(status_code=400, detail="member must be true or false")
     is_active = (not suspension) if suspension is not None else None
+    # A malformed id reached the UUID column and Postgres answered with a 500.
+    try:
+        uuid.UUID(user_id)
+    except ValueError:
+        raise HTTPException(status_code=404, detail="User not found") from None
 
     with SessionLocal() as db:
         result = db.execute(select(User).where(User.id == user_id))
