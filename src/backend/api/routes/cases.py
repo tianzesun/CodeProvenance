@@ -671,7 +671,7 @@ async def link_result(
     service = CaseService(db)
     _load_case_for_tenant(service, case_id, tenant, user)
     _require_result_in_org(db, payload.result_id, user, tenant)
-    link = service.link_result(case_id, payload.result_id)
+    link = service.link_result(case_id, payload.result_id, user["id"])
     return _serialize_result_link(link)
 
 
@@ -721,7 +721,7 @@ async def open_case_for_pair(
             else "MEDIUM"
         ),
     )
-    service.link_result(case.id, uuid.UUID(str(result.id)))
+    service.link_result(case.id, uuid.UUID(str(result.id)), user["id"])
     response.status_code = 201
     return {"case": _serialize_case(case), "created": True}
 
