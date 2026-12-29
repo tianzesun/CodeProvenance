@@ -55,7 +55,8 @@ _STRING = (
     r"))"
 )
 _NUMBER = r"(?P<number>0[xX][0-9a-fA-F_]+|\d[\d_]*(?:\.\d+)?(?:[eE][+-]?\d+)?)"
-_IDENT = r"(?P<ident>[A-Za-z_$][\w$]*)"
+# Any letter starts a name, not only ASCII: Python 3 and Java allow ``élèves``.
+_IDENT = r"(?P<ident>(?:[^\W\d]|\$)[\w$]*)"
 _OP = (
     r"(?P<op>==|!=|<=|>=|\*\*|//|->|=>|\+\+|--|&&|\|\||<<|>>|\+=|-=|\*=|/=|%=|&=|\|=|\^="
     r"|::|\S)"

@@ -19,6 +19,10 @@ from typing import NamedTuple
 #: per file only the leading part is matched (``MatchResult.truncated`` says so).
 MAX_MATCH_LINES = 5000
 _TOKEN_CACHE_SIZE = 256
+#: A name for clone normalisation: any letter or ``_`` (not only ASCII, since Python 3
+#: and Java allow ``données``), then word characters. With ASCII-only letters an
+#: accented name was never replaced, so its renamed copy matched no lines.
+_IDENTIFIER = re.compile(r"(?<!\w)[^\W\d]\w*")
 
 #: ``#`` lines that are code, not comments: C/C++/C# preprocessor directives and
 #: Rust attributes. Every other line starting with ``#`` is a comment.
@@ -166,7 +170,7 @@ class CodeHighlighter:
         without this, difflib finds no blocks for tidy-but-renamed code and
         coverage collapses to 0.0, which the fusion hard-gate then vetoes.
         """
-        line = re.sub(r"\b[a-zA-Z_][a-zA-Z0-9_]*\b", "IDENT", line)
+        line = re.sub(_IDENTIFIER, "IDENT", line)
         line = re.sub(r"\b\d+\.?\d*\b", "LITERAL", line)
         line = re.sub(r'["\'].*?["\']', "STRING", line)
         return " ".join(line.split())
@@ -181,7 +185,7 @@ class CodeHighlighter:
 
         if normalize:
             # Normalize identifiers, literals, whitespace for Type 2 detection
-            code = re.sub(r"\b[a-zA-Z_][a-zA-Z0-9_]*\b", "IDENT", code)
+            code = re.sub(_IDENTIFIER, "IDENT", code)
             code = re.sub(r"\b\d+\.?\d*\b", "LITERAL", code)
             code = re.sub(r'["\'].*?["\']', "STRING", code)
 

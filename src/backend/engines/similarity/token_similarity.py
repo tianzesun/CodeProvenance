@@ -25,7 +25,8 @@ logger = logging.getLogger(__name__)
 #: ``SequenceMatcher`` is quadratic; evidence is only extracted from this much text.
 MAX_EVIDENCE_CHARS = 20_000
 _PUNCTUATION = frozenset("()[]{}:;,.")
-_IDENT_START = re.compile(r"[A-Za-z_$]")
+# Any letter, not only ASCII, so accented names are renamed like the others.
+_IDENT_START = re.compile(r"[^\W\d]|\$")
 
 
 class TokenSimilarity(BaseSimilarityAlgorithm):
