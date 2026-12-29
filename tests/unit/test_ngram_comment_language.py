@@ -42,3 +42,38 @@ def test_python_files_keep_the_guessed_comment_style() -> None:
     assert _ngram_input("x = 7 // 2\n", "a.py") == {"raw": "x = 7 // 2\n"}
     assert _ngram_input("x = 1;\n", None) == {"raw": "x = 1;\n"}
     assert _ngram_input("int x;\n", "a.cpp") == {"raw": "int x;\n", "language": "cpp"}
+
+
+_REWORDED_BODY = _BODY.replace(
+    "// add this value to the running total", "// accumulate the next element"
+)
+
+
+def test_a_pseudocode_comment_does_not_keep_java_comments_in_fingerprint_or_winnowing() -> (
+    None
+):
+    """The token fingerprint and winnowing features read Java comments as code too.
+
+    An exact copy with a different header and reworded ``//`` comments lost about
+    half its fingerprint and winnowing overlap.
+    """
+    extractor = FeatureExtractor()
+    a = _PSEUDOCODE_HEADER + _BODY
+    b = _PLAIN_HEADER + _REWORDED_BODY
+    assert extractor._run_fingerprint(a, b, "alice.java", "bob.java") == 1.0
+    assert extractor._run_winnowing(a, b, "alice.java", "bob.java") == 1.0
+    features = extractor.extract(a, b, "alice.java", "bob.java")
+    assert features.fingerprint == 1.0
+    assert features.winnowing == 1.0
+
+
+def test_the_token_cache_keeps_a_named_language_apart_from_a_guess() -> None:
+    """The same text tokenised first unnamed must not answer for it named as Java."""
+    from src.backend.engines.similarity.token_similarity import TokenSimilarity
+
+    engine = TokenSimilarity()
+    text = _PSEUDOCODE_HEADER + _BODY
+    guessed = engine._extract_tokens({"raw": text})
+    named = engine._extract_tokens({"raw": text, "language": "java"})
+    assert "running" in guessed  # the guess keeps the // comment as code
+    assert "running" not in named

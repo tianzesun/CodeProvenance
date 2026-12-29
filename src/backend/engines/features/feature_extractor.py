@@ -402,10 +402,10 @@ class FeatureExtractor:
             code_a, code_b, filename_a, filename_b
         )
 
-        fingerprint = self._run_fingerprint(code_a, code_b)
+        fingerprint = self._run_fingerprint(code_a, code_b, filename_a, filename_b)
         embedding = self._run_embedding(code_a, code_b)
         ngram = self._run_ngram(code_a, code_b, filename_a, filename_b)
-        winnowing = self._run_winnowing(code_a, code_b)
+        winnowing = self._run_winnowing(code_a, code_b, filename_a, filename_b)
         string_tiling = self._run_string_tiling(code_a, code_b)
         graph_raw = self._run_graph(code_a, code_b)
         ast_cfg_pdg = self._run_ast_cfg_pdg(code_a, code_b)
@@ -563,11 +563,22 @@ class FeatureExtractor:
 
     def _compare_with(self, name: str, attr: str, factory: Callable[[], Any], a: str, b: str,
                       key: str = "raw") -> float | None:
+        return self._compare_inputs(name, attr, factory, {key: a}, {key: b})
+
+    def _compare_inputs(
+        self,
+        name: str,
+        attr: str,
+        factory: Callable[[], Any],
+        input_a: dict[str, str],
+        input_b: dict[str, str],
+    ) -> float | None:
+        """Compare two prepared engine inputs, or ``None`` if the engine fails."""
         engine = self._load(name, attr, factory)
         if engine is None:
             return None
         try:
-            return self._coerce_score(engine.compare({key: a}, {key: b}), name)
+            return self._coerce_score(engine.compare(input_a, input_b), name)
         except Exception as exc:
             logger.debug("%s engine failed on this pair: %s", name, exc)
             return None
@@ -580,13 +591,27 @@ class FeatureExtractor:
 
         return self._compare_with("ast", "_ast_engine", factory, a, b)
 
-    def _run_fingerprint(self, a: str, b: str) -> float | None:
+    def _run_fingerprint(
+        self, a: str, b: str, filename_a: str | None = None, filename_b: str | None = None
+    ) -> float | None:
+        """Score token fingerprint overlap, scanning ``//``-comment files as such.
+
+        Same reason as ``_run_ngram``: a Java file whose comment read like Python
+        kept its ``//`` comments as code.
+        """
+
         def factory():
             from src.backend.engines.similarity.token_similarity import TokenSimilarity
 
             return TokenSimilarity()
 
-        return self._compare_with("fingerprint", "_token_engine", factory, a, b)
+        return self._compare_inputs(
+            "fingerprint",
+            "_token_engine",
+            factory,
+            _ngram_input(a, filename_a),
+            _ngram_input(b, filename_b),
+        )
 
     def _run_embedding(self, a: str, b: str) -> float | None:
         runtime = self._embedding_runtime()
@@ -661,7 +686,11 @@ class FeatureExtractor:
             logger.debug("ngram engine failed on this pair: %s", exc)
             return None
 
-    def _run_winnowing(self, a: str, b: str) -> float | None:
+    def _run_winnowing(
+        self, a: str, b: str, filename_a: str | None = None, filename_b: str | None = None
+    ) -> float | None:
+        """Score winnowing overlap, scanning ``//``-comment files as such (see ``_run_ngram``)."""
+
         def factory():
             from src.backend.engines.similarity.winnowing_similarity import (
                 EnhancedWinnowingSimilarity,
@@ -669,7 +698,13 @@ class FeatureExtractor:
 
             return EnhancedWinnowingSimilarity()
 
-        return self._compare_with("winnowing", "_winnowing_engine", factory, a, b)
+        return self._compare_inputs(
+            "winnowing",
+            "_winnowing_engine",
+            factory,
+            _ngram_input(a, filename_a),
+            _ngram_input(b, filename_b),
+        )
 
     def _run_string_tiling(self, a: str, b: str) -> float | None:
         """Score normalized token-sequence overlap (matching blocks of 3+ tokens)."""
