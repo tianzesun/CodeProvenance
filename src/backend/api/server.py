@@ -19216,8 +19216,25 @@ async def update_engine_config(request: Request, config_update: dict[str, Any]):
         # Load current config
         current_config = load_engine_config()
 
-        # Merge updates
-        updated_config = {**current_config, **config_update}
+        # Merge updates section by section. A shallow merge replaced a whole
+        # section, so saving one toggle erased the others. GET returns the
+        # baselines at the top level, so map them back to where the engine reads
+        # them, and keep the request-only evidence out of the config file.
+        from src.backend.api.routes.settings import deep_merge
+
+        update = {
+            key: value
+            for key, value in config_update.items()
+            if key not in ("baselines", "weight_governance_evidence")
+        }
+        if "baselines" in config_update:
+            if not isinstance(config_update["baselines"], dict):
+                raise HTTPException(status_code=400, detail="baselines must be an object")
+            update = deep_merge(
+                update,
+                {"baseline_correction": {"baselines": config_update["baselines"]}},
+            )
+        updated_config = deep_merge(current_config, update)
         governance_result = None
         if "weights" in config_update:
             governance_result = evaluate_weight_change_governance(
@@ -19378,7 +19395,9 @@ async def validate_current_config():
         "config_summary": {
             "weights_count": len(config.get("weights", {})),
             "thresholds_count": len(config.get("thresholds", {})),
-            "toggles_enabled": sum(config.get("toggles", {}).values()),
+            "toggles_enabled": sum(
+                1 for value in config.get("toggles", {}).values() if value is True
+            ),
             "normalization_rules_count": len(normalizer.rules),
             "fusion_presets_count": len(config.get("fusion_presets", {})),
         },
