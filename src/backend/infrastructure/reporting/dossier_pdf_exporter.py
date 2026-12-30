@@ -165,8 +165,7 @@ class DossierPdfExporter:
 <body>
 <h1>Evidence Dossier</h1>
 <p class="meta">
-Job {_esc(dossier.get("job_id", ""))} &middot; {len(students)} student
-{"s" if len(students) != 1 else ""} &middot; generated
+Job {_esc(dossier.get("job_id", ""))} &middot; {len(students)} student{"s" if len(students) != 1 else ""} &middot; generated
 {_esc(_utc_stamp(dossier.get("generated_at")))}
 </p>
 <p class="coverage">{coverage_chips}</p>

@@ -100,6 +100,15 @@ class TestRenderHtml:
         assert "&lt;script&gt;" in html_content
         assert "<b>bold</b>" not in html_content
 
+    def test_student_count_reads_as_one_word(self):
+        """The header says "2 students", not "2 student s"; one student stays singular."""
+        html_content = DossierPdfExporter().render_html(_dossier())
+        assert "2 students &middot;" in html_content
+        dossier = _dossier()
+        dossier["students"] = dossier["students"][:1]
+        html_content = DossierPdfExporter().render_html(dossier)
+        assert "1 student &middot;" in html_content
+
     def test_empty_dossier_renders_placeholder(self):
         """A dossier with no students shows the empty-state message."""
         dossier = {
