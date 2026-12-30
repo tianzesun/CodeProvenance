@@ -52,6 +52,22 @@ class TestScoreBands:
         assert band["label"] == "Likely AI-generated"
         assert band["display"] == "92%"
 
+    def test_display_stays_inside_its_band(self) -> None:
+        """A score just under a cut-off is not shown as the next band's percentage.
+
+        0.796 is in the 50-79% band but rounded to "80%", so the report printed
+        "80% - Substantial AI involvement" beside a key that calls 80% "Likely
+        AI-generated".
+        """
+        for score, label, display in (
+            (0.796, "Substantial AI involvement", "79%"),
+            (0.496, "Mixed \u2014 possibly AI-assisted", "49%"),
+            (0.29, "Mixed \u2014 possibly AI-assisted", "29%"),
+            (0.80, "Likely AI-generated", "80%"),
+        ):
+            band = _score_band(score)
+            assert (band["label"], band["display"]) == (label, display), score
+
     def test_scores_clamped(self) -> None:
         assert _score_band(-0.5)["label"] == "No AI patterns detected"
         assert _score_band(1.5)["display"] == "100%"

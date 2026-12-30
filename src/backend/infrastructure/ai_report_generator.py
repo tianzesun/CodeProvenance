@@ -5,6 +5,7 @@ Kept in a separate module so the CSS/HTML strings never conflict with
 Python 3.12 f-string parsing rules.
 """
 
+import math
 from datetime import datetime, timezone
 from html import escape as _esc
 from typing import Any
@@ -192,6 +193,15 @@ _NOT_SCORED_BAND: dict[str, Any] = {
 }
 
 
+def _band_pct(score: float) -> str:
+    """Whole percentage, rounded down so it stays inside the score's band.
+
+    Rounded to nearest, 0.796 printed as "80%" under the 50-79% band's label.
+    The inner round absorbs float error (0.29 * 100 is 28.999...).
+    """
+    return f"{math.floor(round(score * 100, 6))}%"
+
+
 def _score_band(score: float) -> dict[str, Any]:
     """Return the Turnitin-style interpretation band for a 0-1 AI score.
 
@@ -214,7 +224,7 @@ def _score_band(score: float) -> dict[str, Any]:
                 "bg": band["bg"],
                 "range": band["range"],
                 "description": band["description"],
-                "display": "*%" if 0.0 < s < 0.20 else _pct(s),
+                "display": "*%" if 0.0 < s < 0.20 else _band_pct(s),
             }
     return dict(_SCORE_BANDS[-1], display="0%")
 
