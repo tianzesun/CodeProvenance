@@ -77,3 +77,40 @@ def test_the_token_cache_keeps_a_named_language_apart_from_a_guess() -> None:
     named = engine._extract_tokens({"raw": text, "language": "java"})
     assert "running" in guessed  # the guess keeps the // comment as code
     assert "running" not in named
+
+
+_KOTLIN_BODY = """fun total(values: IntArray): Int {
+    var sum = 0
+    for (v in values) {
+        sum += v // add this value to the running total
+    }
+    return sum
+}
+"""
+
+
+def test_kotlin_swift_scala_and_php_files_are_read_as_slash_comment_files() -> None:
+    """Uploadable ``//``-comment languages without a parser are named to the scanner.
+
+    Only parser-backed extensions were named, so a Kotlin copy whose header comment
+    read like Python kept its comments as code and lost n-gram, fingerprint and
+    winnowing overlap with the original.
+    """
+    from src.backend.engines.features.feature_extractor import _ngram_input
+
+    for name, language in (
+        ("a.kt", "kotlin"),
+        ("a.swift", "swift"),
+        ("a.scala", "scala"),
+        ("a.php", "php"),
+    ):
+        assert _ngram_input("x\n", name) == {"raw": "x\n", "language": language}
+
+    extractor = FeatureExtractor()
+    a = _PSEUDOCODE_HEADER + _KOTLIN_BODY
+    b = _PLAIN_HEADER + _KOTLIN_BODY.replace(
+        "// add this value to the running total", "// accumulate the next element"
+    )
+    assert extractor._run_ngram(a, b, "alice.kt", "bob.kt") == 1.0
+    assert extractor._run_fingerprint(a, b, "alice.kt", "bob.kt") == 1.0
+    assert extractor._run_winnowing(a, b, "alice.kt", "bob.kt") == 1.0

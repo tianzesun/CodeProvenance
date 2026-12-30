@@ -56,17 +56,34 @@ function formatSize(bytes) {
     : `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
+// The medium band starts at 0.4, as on the results page and in the backend's flagged count;
+// at 0.45 a run whose top file scored 40-44% was green here and amber once opened.
 function getTone(score) {
   if (score >= 0.7) return 'border-red-200 bg-red-50 text-red-700 dark:border-red-500/20 dark:bg-red-500/10 dark:text-red-300';
-  if (score >= 0.45) return 'border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-500/20 dark:bg-amber-500/10 dark:text-amber-300';
+  if (score >= 0.4) return 'border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-500/20 dark:bg-amber-500/10 dark:text-amber-300';
   return 'border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-500/20 dark:bg-emerald-500/10 dark:text-emerald-300';
 }
 
 // Same thresholds as getTone, so the little meter and the chip always agree.
 function getBarColor(score) {
   if (score >= 0.7) return 'bg-red-500';
-  if (score >= 0.45) return 'bg-amber-500';
+  if (score >= 0.4) return 'bg-amber-500';
   return 'bg-emerald-500';
+}
+
+// Why a run has no highest score to show, or null when it has one. A run still going,
+// one that failed, and one whose files were all too short or failed to score all carry
+// a 0.0 placeholder, which read as a green "0% highest AI score": checked and cleared.
+function unscoredLabel(job) {
+  const status = String(job?.status || '');
+  if (status === 'failed') return 'Failed';
+  if (status === 'cancelled') return 'Cancelled';
+  if (status && status !== 'completed') return 'In progress';
+  const ai = job?.ai_detection || {};
+  const total = Number(ai.total_files) || 0;
+  const unscored = (Number(ai.too_short_files) || 0) + (Number(ai.failed_files) || 0);
+  if (total > 0 && unscored >= total) return 'Not scored';
+  return null;
 }
 
 function formatDate(value) {
@@ -707,6 +724,7 @@ export default function AIDetectorPage() {
                           {paginatedHistory.map((job) => {
                             const score = Number(job.summary?.highest_ai_probability) || 0;
                             const percent = Math.round(score * 100);
+                            const unscored = unscoredLabel(job);
                             const when = formatDate(job.created_at);
                             return (
                               <li key={job.id}>
@@ -721,14 +739,22 @@ export default function AIDetectorPage() {
                                   </div>
                                   <div className="flex shrink-0 items-center gap-4">
                                     {/* The meter repeats the chip visually so a long list can be scanned at a glance. */}
-                                    <span aria-hidden="true" className="hidden h-1.5 w-20 overflow-hidden rounded-full bg-slate-100 sm:block dark:bg-slate-800">
-                                      <span className={`block h-full rounded-full ${getBarColor(score)}`} style={{ width: `${Math.min(100, percent)}%` }} />
-                                    </span>
+                                    {!unscored && (
+                                      <span aria-hidden="true" className="hidden h-1.5 w-20 overflow-hidden rounded-full bg-slate-100 sm:block dark:bg-slate-800">
+                                        <span className={`block h-full rounded-full ${getBarColor(score)}`} style={{ width: `${Math.min(100, percent)}%` }} />
+                                      </span>
+                                    )}
                                     <div className="sm:text-right">
                                       {/* A detection score isn't a misconduct risk, so the chip doesn't say "risk". */}
-                                      <span className={`inline-flex rounded-full border px-2.5 py-1 text-xs font-semibold ${getTone(score)}`}>
-                                        {percent}% highest AI score
-                                      </span>
+                                      {unscored ? (
+                                        <span className="inline-flex rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-semibold text-slate-600 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300">
+                                          {unscored}
+                                        </span>
+                                      ) : (
+                                        <span className={`inline-flex rounded-full border px-2.5 py-1 text-xs font-semibold ${getTone(score)}`}>
+                                          {percent}% highest AI score
+                                        </span>
+                                      )}
                                       {when && <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">{when}</div>}
                                     </div>
                                     <ArrowRight size={16} className="hidden text-slate-300 transition group-hover:translate-x-0.5 group-hover:text-slate-500 motion-reduce:transition-none sm:block dark:text-slate-600 dark:group-hover:text-slate-400" aria-hidden="true" />

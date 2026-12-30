@@ -227,8 +227,18 @@ def _strip_comments(code: str) -> str:
 
 
 def _code_token_count(code: str) -> int:
-    """Number of code tokens once comments are stripped (any language)."""
-    return len(re.findall(r"\w+|[^\w\s]", _strip_comments(code)))
+    """Number of code tokens once comments and docstrings are stripped (any language).
+
+    Comments are found by ``code_scan``, which tells the language from the source:
+    ``_strip_comments`` cut everything after Python's ``//`` operator or a ``#`` in a
+    string, so files with plenty of code were held at review as "short files".
+    """
+    from src.backend.engines.similarity.code_scan import strip_comments
+
+    code = strip_comments(code)
+    code = re.sub(r'""".*?"""', "", code, flags=re.DOTALL)
+    code = re.sub(r"'''.*?'''", "", code, flags=re.DOTALL)
+    return len(re.findall(r"\w+|[^\w\s]", code))
 
 
 def _multiset_jaccard(tokens_a: list[str], tokens_b: list[str]) -> float:
