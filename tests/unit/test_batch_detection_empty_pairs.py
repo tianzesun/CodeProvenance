@@ -175,3 +175,35 @@ def test_tied_scores_rank_in_a_stable_order() -> None:
         ("a.py", "c.py"),
         ("c.py", "d.py"),
     ]
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        # Floor division: ``//`` is an operator in Python, not a comment.
+        (
+            "def middle(low, high):\n"
+            "    if high > low:\n"
+            "        return low + (high - low) // 2 + offset(low, high) * 3 - shift(high)\n"
+            "    return high + (low - high) // 2 + offset(high, low) * 3 - shift(low)\n"
+        ),
+        # ``#`` inside a string is not a comment either.
+        (
+            "def label(count, total):\n"
+            "    text = '#' + str(count) + ' of ' + str(total) + ' items, ' + str(total - count)\n"
+            "    return text\n"
+        ),
+    ],
+)
+def test_python_operators_and_strings_count_as_evidence(service, code) -> None:
+    """A Python file with enough code is not held as "short" because of ``//`` or ``'#'``.
+
+    The token count cut everything after ``//`` or a ``#`` in a string as if it were
+    a comment, so these files counted under the 30-token floor and a pair of them
+    was capped at review with the reason "short files".
+    """
+    renamed = code.replace("low", "lo").replace("count", "n")
+
+    (result,) = service.compare_all_pairs({"a.py": code, "b.py": renamed})
+
+    assert result.review_hold is None
