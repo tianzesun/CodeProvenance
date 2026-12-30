@@ -13,6 +13,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from difflib import SequenceMatcher
+from pathlib import PurePath
 from typing import Any, ClassVar
 
 from src.backend.config.settings import settings
@@ -161,12 +162,28 @@ class AlignmentSources:
     kept_b: tuple[int, ...] = ()
 
 
+#: Uploadable ``//``-comment languages with no tree-sitter parser, so
+#: ``language_for_filename`` does not name them.
+_UNPARSED_SLASH_LANGUAGES = {
+    ".kt": "kotlin",
+    ".swift": "swift",
+    ".scala": "scala",
+    ".php": "php",
+}
+
+
 def _ngram_input(code: str, filename: str | None) -> dict[str, str]:
-    """The n-gram engine's input, naming the language only for ``//``-comment files."""
+    """The n-gram engine's input, naming the language only for ``//``-comment files.
+
+    Kotlin, Swift, Scala and PHP have no parser, so they were left to the scanner's
+    guess, and a header comment that read like Python kept their comments as code.
+    """
     from src.backend.engines.similarity.code_scan import SLASH_COMMENT_LANGUAGES
     from src.backend.engines.similarity.structural_containment import language_for_filename
 
-    language = language_for_filename(filename)
+    language = language_for_filename(filename) or _UNPARSED_SLASH_LANGUAGES.get(
+        PurePath(filename or "").suffix.lower()
+    )
     if language in SLASH_COMMENT_LANGUAGES:
         return {"raw": code, "language": language}
     return {"raw": code}
