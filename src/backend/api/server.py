@@ -9269,7 +9269,8 @@ async def get_analytics_overview(request: Request) -> dict[str, Any]:
             bucket = term_risk.setdefault(term, {"high": 0, "medium": 0})
             if case.priority in ("HIGH", "URGENT"):
                 bucket["high"] += 1
-            else:
+            elif case.priority != "LOW":
+                # The chart has no low series; a LOW case is not a medium-risk one.
                 bucket["medium"] += 1
         semester_risk = [
             {"semester": term, "high": b["high"], "medium": b["medium"]}

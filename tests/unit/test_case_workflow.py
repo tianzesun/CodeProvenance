@@ -416,3 +416,22 @@ def test_the_timeline_records_who_linked_a_result(client, seeded) -> None:
         link_events = [e for e in events if e.get("title") == "Result Linked"]
         assert len(link_events) == 1
         assert link_events[0]["user_id"] == seeded["user"]
+
+
+def test_analytics_does_not_count_a_low_priority_case_as_medium_risk(
+    client, seeded
+) -> None:
+    """The term chart's "Medium risk" series counts MEDIUM cases, not LOW ones.
+
+    Every priority below HIGH fell into the medium bucket, so a case a professor
+    had marked LOW still showed on the chart as a medium-risk case.
+    """
+    for priority in ("LOW", "MEDIUM", "HIGH"):
+        response = client.post(
+            "/api/cases", json={"title": f"{priority} case", "priority": priority}
+        )
+        assert response.status_code == 201, response.text
+
+    terms = client.get("/api/analytics/overview").json()["semester_risk"]
+    assert sum(row["high"] for row in terms) == 1
+    assert sum(row["medium"] for row in terms) == 1
