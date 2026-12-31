@@ -114,3 +114,33 @@ def test_kotlin_swift_scala_and_php_files_are_read_as_slash_comment_files() -> N
     assert extractor._run_ngram(a, b, "alice.kt", "bob.kt") == 1.0
     assert extractor._run_fingerprint(a, b, "alice.kt", "bob.kt") == 1.0
     assert extractor._run_winnowing(a, b, "alice.kt", "bob.kt") == 1.0
+
+
+_DART_BODY = """int total(List<int> values) {
+  var sum = 0;
+  for (var v in values) {
+    sum += v; // add this value to the running total
+  }
+  return sum;
+}
+"""
+
+
+def test_dart_files_are_read_as_slash_comment_files() -> None:
+    """Dart is uploadable and a ``//``-comment language, but had no parser to name it.
+
+    A Dart copy whose header comment read like Python kept its comments as code and
+    lost about half its fingerprint and winnowing overlap with the original.
+    """
+    from src.backend.engines.features.feature_extractor import _ngram_input
+
+    assert _ngram_input("x\n", "a.dart") == {"raw": "x\n", "language": "dart"}
+
+    extractor = FeatureExtractor()
+    a = _PSEUDOCODE_HEADER + _DART_BODY
+    b = _PLAIN_HEADER + _DART_BODY.replace(
+        "// add this value to the running total", "// accumulate the next element"
+    )
+    assert extractor._run_ngram(a, b, "alice.dart", "bob.dart") == 1.0
+    assert extractor._run_fingerprint(a, b, "alice.dart", "bob.dart") == 1.0
+    assert extractor._run_winnowing(a, b, "alice.dart", "bob.dart") == 1.0
