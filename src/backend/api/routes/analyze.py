@@ -473,18 +473,38 @@ def get_job_status(
     }
 
 
-def _submission_names(db: Session, ids: set[str]) -> dict[str, str]:
-    """Names for many submissions in ONE query.
+def _job_submissions(db: Session, job_id: str) -> dict[str, tuple[str, str]]:
+    """Each submission of a job, as ``(id, name)``, under every key a result may hold.
 
-    ``r.submission_a.name`` lazy-loaded two rows per result (``hasattr`` is
-    always true), i.e. up to 2,000 extra queries for a 1,000-row page.
+    Result rows hold submission *names* (the file the pipeline compared), not
+    ``submissions.id``, so looking them up by id named every pair "Unknown". An API
+    submission is stored under its sanitised file name, which can differ from the
+    name the client sent (``student3`` becomes ``student3.py``), so the file name is
+    a key too. The id stays a key for rows that do hold one. One query per page.
     """
-    if not ids:
-        return {}
     rows = db.execute(
-        select(Submission.id, Submission.name).where(cast(Submission.id, String).in_(ids))
+        select(Submission.id, Submission.name, Submission.file_paths).where(
+            cast(Submission.job_id, String) == job_id
+        )
     ).all()
-    return {str(sid): name for sid, name in rows}
+    found: dict[str, tuple[str, str]] = {}
+    for sid, name, _ in rows:
+        found.setdefault(name, (str(sid), name))
+    # File names are unique in a job and are what results hold, so they win over
+    # client names (two students can both send ``main.py``; one is ``main_2.py``).
+    for sid, name, file_paths in rows:
+        for path in file_paths or []:
+            if path:
+                found[Path(str(path)).name] = (str(sid), name)
+    for sid, name, _ in rows:
+        found[str(sid)] = (str(sid), name)
+    return found
+
+
+def _result_submission(stored: Any, submissions: dict[str, tuple[str, str]]) -> dict[str, str]:
+    """A result side as ``{"id", "name"}``; the stored name stands in when unmatched."""
+    sid, name = submissions.get(str(stored), (str(stored), str(stored)))
+    return {"id": sid, "name": name}
 
 
 @router.get("/v1/jobs/{job_id}/results", response_model=list[dict[str, Any]])
@@ -526,21 +546,13 @@ def get_job_results(
     results = SimilarityResultService.get_results_by_job(
         db, str(job_id), threshold=threshold, limit=limit, offset=offset
     )
-    names = _submission_names(
-        db, {str(r.submission_a_id) for r in results} | {str(r.submission_b_id) for r in results}
-    )
+    submissions = _job_submissions(db, str(job_id))
 
     return [
         {
             "id": str(r.id),
-            "submission_a": {
-                "id": str(r.submission_a_id),
-                "name": names.get(str(r.submission_a_id), "Unknown"),
-            },
-            "submission_b": {
-                "id": str(r.submission_b_id),
-                "name": names.get(str(r.submission_b_id), "Unknown"),
-            },
+            "submission_a": _result_submission(r.submission_a_id, submissions),
+            "submission_b": _result_submission(r.submission_b_id, submissions),
             "similarity_score": float(r.similarity_score),
             "confidence_interval": {
                 # A real 0.0 bound used to be replaced by the default (and an
