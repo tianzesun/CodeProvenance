@@ -169,13 +169,14 @@ _UNPARSED_SLASH_LANGUAGES = {
     ".swift": "swift",
     ".scala": "scala",
     ".php": "php",
+    ".dart": "dart",
 }
 
 
 def _ngram_input(code: str, filename: str | None) -> dict[str, str]:
     """The n-gram engine's input, naming the language only for ``//``-comment files.
 
-    Kotlin, Swift, Scala and PHP have no parser, so they were left to the scanner's
+    Kotlin, Swift, Scala, PHP and Dart have no parser, so they were left to the scanner's
     guess, and a header comment that read like Python kept their comments as code.
     """
     from src.backend.engines.similarity.code_scan import SLASH_COMMENT_LANGUAGES

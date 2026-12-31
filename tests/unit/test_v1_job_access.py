@@ -199,3 +199,59 @@ def test_a_signed_in_person_owns_the_job_they_submit(monkeypatch, tmp_path) -> N
 
 def test_an_api_key_job_still_has_no_person_owner(monkeypatch, tmp_path) -> None:
     assert _dispatched_user(monkeypatch, tmp_path, API_KEY) is None
+
+
+def test_results_name_each_pair_by_its_submissions(monkeypatch) -> None:
+    """Result rows hold the compared file names, which must resolve to submissions.
+
+    The results were looked up as if they held ``submissions.id``, so every pair
+    of every API job came back as "Unknown" vs "Unknown". Two clients sending
+    ``main.py`` are stored as ``main.py`` and ``main_2.py``; a name the client sent
+    without an extension is stored with ``.py``.
+    """
+    monkeypatch.setattr(analyze, "get_current_tenant", lambda request: "t1")
+    monkeypatch.setattr(analyze, "set_tenant_context", lambda db, tenant_id: None)
+    monkeypatch.setattr(
+        analyze.JobService,
+        "get_job_by_id",
+        staticmethod(lambda db, job_id, tenant_id: types.SimpleNamespace(status="completed")),
+    )
+    first, second, third = (str(uuid.uuid4()) for _ in range(3))
+    prefix = f"{JOB_ID}/submissions"
+    rows = [
+        (first, "main.py", [f"{prefix}/main.py"]),
+        (second, "main.py", [f"{prefix}/main_2.py"]),
+        (third, "lab3", [f"{prefix}/lab3.py"]),
+    ]
+
+    def result(a: str, b: str) -> types.SimpleNamespace:
+        return types.SimpleNamespace(
+            id=uuid.uuid4(),
+            submission_a_id=a,
+            submission_b_id=b,
+            similarity_score=0.9,
+            confidence_lower=None,
+            confidence_upper=None,
+            matching_blocks=[],
+        )
+
+    stored = [result("lab3.py", "main_2.py"), result("main.py", "main_2.py"), result("x.py", first)]
+    monkeypatch.setattr(
+        analyze.SimilarityResultService,
+        "get_results_by_job",
+        staticmethod(lambda db, job_id, threshold, limit, offset: stored),
+    )
+    db = types.SimpleNamespace(
+        execute=lambda query: types.SimpleNamespace(all=lambda: rows)
+    )
+
+    out = analyze.get_job_results(
+        JOB_ID, _request(API_KEY), threshold=None, limit=10, offset=0, db=db
+    )
+
+    assert [(r["submission_a"], r["submission_b"]) for r in out] == [
+        ({"id": third, "name": "lab3"}, {"id": second, "name": "main.py"}),
+        ({"id": first, "name": "main.py"}, {"id": second, "name": "main.py"}),
+        # An unmatched name is shown as stored; a stored id still resolves.
+        ({"id": "x.py", "name": "x.py"}, {"id": first, "name": "main.py"}),
+    ]

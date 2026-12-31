@@ -392,8 +392,10 @@ class SimilarityResultService:
         if threshold is not None:
             query = query.filter(SimilarityResult.similarity_score >= threshold)
 
+        # The id breaks score ties (many pairs share a score), so pages read with
+        # ``offset`` neither repeat nor skip a result.
         return (
-            query.order_by(SimilarityResult.similarity_score.desc())
+            query.order_by(SimilarityResult.similarity_score.desc(), SimilarityResult.id)
             .limit(limit)
             .offset(offset)
             .all()

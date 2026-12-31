@@ -342,6 +342,12 @@ class TestV1AnalyzeFlow:
             (result,) = results_response.json()
             assert result["similarity_score"] == pytest.approx(0.8)
             assert result["matching_blocks"] == [{"a": [1, 2], "b": [1, 2]}]
+            assert {result["submission_a"]["name"], result["submission_b"]["name"]} <= {
+                "student1_solution.py",
+                "student2_solution.py",
+                "student3",
+                "../evil.py",
+            }
 
             usage_response = client.get("/api/v1/usage", headers=headers)
             assert usage_response.status_code == 200, usage_response.text
