@@ -731,6 +731,7 @@ function CourseForm({
             value={form.name}
             onChange={(e) => onChange({ name: e.target.value })}
             placeholder="Introduction to Computer Science"
+            maxLength={255}
             required
             aria-required="true"
             autoFocus
@@ -744,6 +745,7 @@ function CourseForm({
             value={form.code}
             onChange={(e) => onChange({ code: e.target.value })}
             placeholder="CSC108"
+            maxLength={50}
             className={INPUT_CLASS}
           />
         </Field>
@@ -768,6 +770,7 @@ function CourseForm({
               value={form.term}
               onChange={(e) => onChange({ term: e.target.value })}
               placeholder="Fall"
+              maxLength={50}
               className={INPUT_CLASS}
             />
           )}
@@ -794,6 +797,7 @@ function CourseForm({
             value={form.department}
             onChange={(e) => onChange({ department: e.target.value })}
             placeholder="Computer Science"
+            maxLength={100}
             className={INPUT_CLASS}
           />
         </Field>
@@ -1128,6 +1132,7 @@ function AssignmentPanel({
                   if (formError) setFormError('');
                 }}
                 placeholder="Assignment 1"
+                maxLength={255}
                 required
                 aria-required="true"
                 autoFocus

@@ -8,7 +8,7 @@ from datetime import date, datetime
 from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
-from pydantic import BaseModel, ConfigDict, EmailStr
+from pydantic import BaseModel, ConfigDict, EmailStr, Field
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
@@ -197,11 +197,13 @@ class TermResponse(BaseModel):
 
 
 class CourseCreate(BaseModel):
-    name: str
-    code: str | None = None
-    term: str | None = None
+    # Limits match the ``courses`` columns: longer text reached Postgres and
+    # answered 500 instead of naming the field.
+    name: str = Field(max_length=255)
+    code: str | None = Field(default=None, max_length=50)
+    term: str | None = Field(default=None, max_length=50)
     year: int | None = None
-    department: str | None = None
+    department: str | None = Field(default=None, max_length=100)
     description: str | None = None
     # Registry term to attach. When set, ``term``/``year`` are mirrored from it.
     term_id: str | None = None
@@ -221,17 +223,18 @@ class CourseResponse(BaseModel):
 
 
 class AssignmentCreate(BaseModel):
-    name: str
-    term: str | None = None
+    # Limits match the ``assignments`` columns (see ``CourseCreate``).
+    name: str = Field(max_length=255)
+    term: str | None = Field(default=None, max_length=50)
     version: int = 1
     due_at: str | None = None
     settings: dict | None = None
     # Analytics metadata. ``assignment_type`` drives which detection mode and
     # engine weights are recommended for the assignment (see assignment_modes).
-    assignment_type: str | None = None
+    assignment_type: str | None = Field(default=None, max_length=40)
     description: str | None = None
     max_score: float | None = None
-    team_mode: str | None = None
+    team_mode: str | None = Field(default=None, max_length=20)
     open_book: bool | None = None
     time_limited: bool | None = None
 
