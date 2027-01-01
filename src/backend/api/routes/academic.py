@@ -1048,7 +1048,10 @@ async def update_course_by_id(
     course.term = term_name
     course.year = year
     course.department = course_data.department
-    course.description = course_data.description
+    # The Courses page leaves ``description`` out unless the user edited it, so a
+    # missing field keeps the stored text (assigning it wiped it on every rename).
+    if "description" in course_data.model_fields_set:
+        course.description = course_data.description
     db.commit()
     db.refresh(course)
     return {
