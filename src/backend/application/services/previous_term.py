@@ -107,11 +107,15 @@ def candidate_pairs(
         for other, other_fps in archived.items():
             if not other_fps:
                 continue
-            overlap = len(own & other_fps) / min(len(own), len(other_fps))
+            shared = len(own & other_fps)
+            overlap = shared / min(len(own), len(other_fps))
             if overlap >= min_overlap:
-                scored.append((overlap, other))
-        scored.sort(reverse=True)
-        pairs.extend((name, other) for _, other in scored[:top_k])
+                scored.append((overlap, shared, other))
+        # Equal overlap (a small file fully contained in the submission scores
+        # 1.0, like a whole copy) goes to the pair sharing more code, not to the
+        # archive label that sorts last.
+        scored.sort(key=lambda item: (-item[0], -item[1], item[2]))
+        pairs.extend((name, other) for _, _, other in scored[:top_k])
     return pairs
 
 
