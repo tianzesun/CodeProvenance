@@ -87,6 +87,19 @@ def test_only_the_closest_few_are_kept_per_submission() -> None:
     assert len(pairs) == 3
 
 
+def test_a_whole_earlier_copy_outranks_small_files_it_contains() -> None:
+    # A short helper whose every fingerprint appears in the submission also
+    # scores full overlap. The tie was broken by the archive label, in reverse
+    # alphabetical order, so helpers filled the top slots and the copy was lost.
+    helper = "def average(values):\n    return sum(values) / len(values) if values else 0\n"
+    archive = {f"[T{i}] helper.py": helper for i in range(4)}
+    archive["[A] old.py"] = REUSED
+
+    pairs = previous_term.candidate_pairs({"bob.py": REUSED + helper}, archive, top_k=3)
+
+    assert ("bob.py", "[A] old.py") in pairs
+
+
 def test_starter_code_alone_does_not_make_a_candidate() -> None:
     pairs = previous_term.candidate_pairs(
         {"bob.py": REUSED}, {"[T] old.py": REUSED}, starter_sources=[REUSED]
