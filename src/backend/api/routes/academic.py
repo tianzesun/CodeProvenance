@@ -255,9 +255,10 @@ class AssignmentResponse(BaseModel):
 
 
 class StudentCreate(BaseModel):
+    # Limits match the ``students`` columns (see ``CourseCreate``).
     email: EmailStr
-    full_name: str
-    student_number: str | None = None
+    full_name: str = Field(max_length=255)
+    student_number: str | None = Field(default=None, max_length=50)
 
 
 class StudentResponse(BaseModel):
@@ -273,7 +274,8 @@ class StudentResponse(BaseModel):
 
 class EnrollmentCreate(BaseModel):
     student_id: str
-    role: str = "student"
+    # The ``enrollments.role`` column is 20 characters (see ``CourseCreate``).
+    role: str = Field(default="student", max_length=20)
 
 
 class EnrollmentResponse(BaseModel):
