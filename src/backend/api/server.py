@@ -11796,15 +11796,28 @@ def _course_analytics_payload(
 
     grouped: dict[str, list[dict[str, Any]]] = {aid: [] for aid in assignment_ids}
     if job_lookup:
+        # Newest analysis first: a pair an assignment's re-run compared again
+        # counts once, with its newest score. Every analysis used to count, so
+        # re-running a check doubled the course's pair and flagged-pair counts.
         rows = (
             db.query(SimilarityResult)
+            .join(Job, Job.id == SimilarityResult.job_id)
             .filter(SimilarityResult.job_id.in_(list(job_lookup)))
+            .order_by(Job.created_at.desc(), Job.id)
             .all()
         )
+        seen_pairs: set[tuple[str, str, str]] = set()
         for row in rows:
             assignment_id = job_lookup.get(row.job_id)
             if assignment_id is None:
                 continue
+            first, second = sorted(
+                (str(row.submission_a_id), str(row.submission_b_id))
+            )
+            pair_key = (assignment_id, first, second)
+            if pair_key in seen_pairs:
+                continue
+            seen_pairs.add(pair_key)
             # ``similarity_results`` stores no risk level (reading one raised
             # AttributeError, a 500); the band is derived from the score.
             grouped[assignment_id].append({"similarity_score": row.similarity_score})
